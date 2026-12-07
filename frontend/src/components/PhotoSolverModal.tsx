@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Settings2,
   Sparkles,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -324,6 +325,22 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
     await runScanOnBlob(cropped, lastBlob.name);
   };
 
+  const handleClearPhoto = () => {
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl);
+    }
+    setPreviewUrl(null);
+    setLastBlob(null);
+    setCropRect(null);
+    setOcrResult(null);
+    setEditedLatex('');
+    setSelectedAction('auto');
+    setSolution(null);
+    setError(null);
+    setScanning(false);
+    setSolving(false);
+  };
+
   // Interactive drag-to-crop pointer handlers over the image preview
   const handleCropPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
@@ -610,6 +627,18 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
                 <Camera size={14} />
                 <span>Use Camera</span>
               </button>
+              {previewUrl && (
+                <button
+                  type="button"
+                  id="photo-clear-btn"
+                  className="secondary-btn secondary-btn--danger"
+                  onClick={handleClearPhoto}
+                  title="Clear current photo and solution"
+                >
+                  <Trash2 size={14} />
+                  <span>Clear</span>
+                </button>
+              )}
             </div>
 
             <div className="sample-photos-box">

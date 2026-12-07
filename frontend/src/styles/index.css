@@ -1702,6 +1702,16 @@ input {
   background: var(--bg-subtle);
 }
 
+.secondary-btn--danger {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--border-strong));
+}
+
+.secondary-btn--danger:hover {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+}
+
 .sample-photos-box {
   display: flex;
   flex-direction: column;
