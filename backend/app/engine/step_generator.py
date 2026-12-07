@@ -23,7 +23,16 @@ from app.schemas import SolutionStep
 
 
 def _ltx(expr: sp.Basic) -> str:
-    return sp.latex(expr)
+    if isinstance(expr, sp.Basic) and expr.has(sp.log):
+        def _expand_int_log(node: sp.log) -> sp.Expr:
+            arg = node.args[0]
+            if isinstance(arg, sp.Integer) and arg > 1 and int(arg) < 10**12:
+                factors = sp.factorint(int(arg))
+                if len(factors) <= 3:
+                    return sp.Add(*[sp.Integer(exp) * sp.log(sp.Integer(p)) for p, exp in sorted(factors.items())])
+            return node
+        expr = expr.replace(lambda n: isinstance(n, sp.log), _expand_int_log)
+    return sp.latex(expr, ln_notation=True)
 
 
 def steps_for_equation(eq: sp.Eq, var: sp.Symbol, solutions: List[sp.Expr]) -> List[SolutionStep]:

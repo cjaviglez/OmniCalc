@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@cortex-js/compute-engine": "^0.173.0",
+    "@huggingface/transformers": "^4.3.2",
     "@types/katex": "^0.16.8",
     "katex": "^0.19.1",
     "lucide-react": "^1.88.0",

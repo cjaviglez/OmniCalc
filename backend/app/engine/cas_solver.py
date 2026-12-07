@@ -35,6 +35,26 @@ def _safe_float(expr: sp.Basic) -> Optional[float]:
     return None
 
 
+def _clean_logs(expr: sp.Basic) -> sp.Basic:
+    """Turn log(4194304) into 22*log(2) while keeping symbolic logs readable."""
+    if not isinstance(expr, sp.Basic) or not expr.has(sp.log):
+        return expr
+
+    def _expand_int_log(node: sp.log) -> sp.Expr:
+        arg = node.args[0]
+        if isinstance(arg, sp.Integer) and arg > 1 and int(arg) < 10**12:
+            factors = sp.factorint(int(arg))
+            if len(factors) <= 3:
+                return sp.Add(*[sp.Integer(exp) * sp.log(sp.Integer(p)) for p, exp in sorted(factors.items())])
+        return node
+
+    return expr.replace(lambda n: isinstance(n, sp.log), _expand_int_log)
+
+
+def _tex(expr: sp.Basic) -> str:
+    return sp.latex(_clean_logs(expr), ln_notation=True)
+
+
 def _format_decimal(expr: sp.Basic) -> Tuple[Optional[str], Optional[float]]:
     if isinstance(expr, sp.MatrixBase):
         return None, None
@@ -223,7 +243,7 @@ def solve_request(req: ComputeRequest) -> ComputeResponse:
                 ok=True,
                 kind="definite_integral",
                 inputLatex=req.latex,
-                exactLatex=sp.latex(exact_val),
+                exactLatex=_tex(exact_val),
                 decimalLatex=dec,
                 numericValue=num,
                 isApproximate=is_approx,
@@ -240,11 +260,11 @@ def solve_request(req: ComputeRequest) -> ComputeResponse:
             integrand = _apply_parameters(parsed.expr, req.parameters, exclude={var.name})
             antideriv = sp.integrate(integrand, var)
             if isinstance(antideriv, sp.Integral):
-                exact_tex = sp.latex(antideriv)
+                exact_tex = _tex(antideriv)
             else:
                 # Keep readable factored/together form instead of expanding log(6)^8 -> log(1679616)
                 cand = sp.factor(antideriv) if not antideriv.has(sp.log) else sp.together(antideriv)
-                exact_tex = f"{sp.latex(cand)} + C"
+                exact_tex = f"{_tex(cand)} + C"
             if req.includeSteps:
                 steps = steps_for_integral(integrand, var, antideriv)
             return ComputeResponse(

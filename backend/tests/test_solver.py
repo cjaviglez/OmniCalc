@@ -233,5 +233,16 @@ def test_private_access_gate_and_auth_flow(monkeypatch):
     assert anon.post("/api/compute", json={"latex": "2+2"}).status_code == 401
 
 
+def test_definite_integral_ln_clean_format():
+    r = client.post("/api/steps", json={"latex": r"\int_{2}^{8} \ln x \, dx"})
+    data = r.json()
+    assert data["ok"] is True
+    assert r"\ln" in data["exactLatex"]
+    assert "22" in data["exactLatex"]
+    assert "4194304" not in data["exactLatex"]
+    assert abs(data["numericValue"] - 9.249237972) < 1e-5
+
+
+
 
 

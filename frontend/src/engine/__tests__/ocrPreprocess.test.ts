@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cleanBrowserOcrMath } from '../ocrPreprocess';
+import { extractLatexFromTexify } from '../neuralMathOcr';
 
 describe('cleanBrowserOcrMath', () => {
   it('repairs radical V-hook and superscript-* misreads like 0V64 - x * into \\sqrt{64 - x^2}', () => {
@@ -21,5 +22,16 @@ describe('cleanBrowserOcrMath', () => {
   it('repairs Tesseract integral bracket and In->ln misreads like [xIn6xdx', () => {
     const out = cleanBrowserOcrMath('Evaluate the following integral.\n[xIn6xdx');
     expect(out).toBe('\\int x \\ln\\left(6x\\right) \\,dx');
+  });
+});
+
+describe('extractLatexFromTexify', () => {
+  it('extracts pure LaTeX from Texify2 display and inline math wrappers', () => {
+    expect(
+      extractLatexFromTexify('Evaluate the following integral. $$\\int x^7 \\ln 6x\\,dx$$')
+    ).toBe('\\int x^7 \\ln 6x\\,dx');
+    expect(extractLatexFromTexify('$\\int_{2}^{8} \\ln x \\mathrm{d}x$')).toBe(
+      '\\int_{2}^{8} \\ln x \\,dx'
+    );
   });
 });

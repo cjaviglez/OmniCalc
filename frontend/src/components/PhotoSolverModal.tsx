@@ -95,6 +95,7 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [lastBlob, setLastBlob] = useState<{ blob: Blob; name: string } | null>(null);
   const [scanning, setScanning] = useState(false);
+  const [scanStatus, setScanStatus] = useState('Recognizing math symbols and generating step-by-step solution…');
   const [solving, setSolving] = useState(false);
   const [ocrResult, setOcrResult] = useState<OcrResult | null>(null);
   const [editedLatex, setEditedLatex] = useState('');
@@ -132,12 +133,13 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
       setPreviewUrl(url);
       setLastBlob({ blob, name: filename });
       setScanning(true);
+      setScanStatus('Recognizing math symbols and generating step-by-step solution…');
       setError(null);
       setOcrResult(null);
       setSolution(null);
 
       try {
-        const res = await scanMathPhoto(blob, filename, angleMode);
+        const res = await scanMathPhoto(blob, filename, angleMode, (msg) => setScanStatus(msg));
         setOcrResult(res);
         if (res.ok) {
           setEditedLatex(res.recognizedLatex);
@@ -404,7 +406,7 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
             {scanning ? (
               <div className="photo-status-box">
                 <Loader2 size={24} className="spin-icon" />
-                <p>Recognizing math symbols and generating step-by-step solution…</p>
+                <p>{scanStatus}</p>
               </div>
             ) : error ? (
               <div className="photo-error-box">
