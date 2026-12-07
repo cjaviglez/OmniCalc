@@ -149,6 +149,55 @@ def _parse_vision_json(raw_text: str, engine: str, elapsed_ms: int) -> VisionPar
     )
 
 
+_DISCOVERED_GEMINI_CACHE: tuple[float, list[str]] = (0.0, [])
+
+
+def _discover_gemini_flash_models(key: str) -> list[str]:
+    """Query Google's models list API to auto-discover live Flash vision models if defaults change."""
+    global _DISCOVERED_GEMINI_CACHE
+    now = time.time()
+    cached_ts, cached_models = _DISCOVERED_GEMINI_CACHE
+    if cached_models and (now - cached_ts) < 600:
+        return cached_models
+
+    url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100"
+    req = urllib.request.Request(
+        url,
+        headers={"x-goog-api-key": key},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return []
+
+    found: list[tuple[tuple[int, int, int], str]] = []
+    for item in data.get("models") or []:
+        name = str(item.get("name") or "")
+        if name.startswith("models/"):
+            name = name[len("models/"):]
+        methods = item.get("supportedGenerationMethods") or []
+        if "generateContent" not in methods:
+            continue
+        low = name.lower()
+        if "gemini" not in low or "flash" not in low:
+            continue
+        if any(skip in low for skip in ("tts", "audio", "image", "embed", "live", "2.0", "1.5", "1.0")):
+            continue
+        m = re.search(r"gemini-(\d+)(?:\.(\d+))?", low)
+        major = int(m.group(1)) if m else 0
+        minor = int(m.group(2)) if (m and m.group(2)) else 0
+        is_lite = 0 if "lite" in low else 1
+        found.append(((major, minor, is_lite), name))
+
+    found.sort(key=lambda pair: pair[0], reverse=True)
+    discovered = [name for _, name in found[:5]]
+    if discovered:
+        _DISCOVERED_GEMINI_CACHE = (now, discovered)
+    return discovered
+
+
 def _call_gemini(image_bytes: bytes, mime_type: str, key: str) -> VisionParseResult:
     b64_img = base64.b64encode(image_bytes).decode("ascii")
     payload = {
@@ -162,46 +211,78 @@ def _call_gemini(image_bytes: bytes, mime_type: str, key: str) -> VisionParseRes
         ],
         "generationConfig": {
             "temperature": 0.0,
-            "maxOutputTokens": 512,
+            "maxOutputTokens": 2048,
             "responseMimeType": "application/json",
         },
     }
     custom_model = os.environ.get("GEMINI_MODEL", "").strip()
-    models = [m for m in [custom_model, "gemini-2.5-flash", "gemini-2.0-flash"] if m]
-    # Deduplicate while preserving order
-    models = list(dict.fromkeys(models))
+    primary_models = [
+        m
+        for m in [
+            custom_model,
+            "gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-2.5-flash",
+        ]
+        if m
+    ]
+    tried: set[str] = set()
+    queue: list[str] = list(dict.fromkeys(primary_models))
+    discovered_once = False
+    errors: list[str] = []
 
-    last_err: Optional[Exception] = None
-    for model_name in models:
+    while queue:
+        model_name = queue.pop(0)
+        if model_name in tried:
+            continue
+        tried.add(model_name)
+
         t0 = time.perf_counter()
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{model_name}:generateContent?key={key}"
+            f"{model_name}:generateContent"
         )
         req = urllib.request.Request(
             url,
             data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": key,
+            },
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=16) as resp:
+            with urllib.request.urlopen(req, timeout=20) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
             candidates = body.get("candidates") or []
             parts = (candidates[0].get("content") or {}).get("parts") or [] if candidates else []
-            raw_text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+            raw_text = "".join(
+                p.get("text", "")
+                for p in parts
+                if isinstance(p, dict) and not p.get("thought")
+            )
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
             return _parse_vision_json(raw_text, model_name, elapsed_ms)
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="ignore")[:240]
-            last_err = RuntimeError(f"Gemini Vision ({model_name}) HTTP {exc.code}: {detail}")
-            # Invalid key / auth error should fail immediately rather than retrying other models
-            if exc.code in (400, 401, 403):
-                raise last_err from exc
+            err_msg = f"Gemini Vision ({model_name}) HTTP {exc.code}: {detail}"
+            errors.append(err_msg)
+            # Invalid API key / forbidden should fail immediately rather than retrying models
+            if exc.code in (401, 403):
+                raise RuntimeError(err_msg) from exc
+            if exc.code == 400 and "api key" in detail.lower():
+                raise RuntimeError(err_msg) from exc
+            # If a model wasn't found (404), auto-discover live models from Google's API once
+            if exc.code == 404 and not discovered_once:
+                discovered_once = True
+                for live_model in _discover_gemini_flash_models(key):
+                    if live_model not in tried and live_model not in queue:
+                        queue.append(live_model)
         except Exception as exc:
-            last_err = exc
+            errors.append(f"Gemini Vision ({model_name}): {exc}")
 
-    raise RuntimeError(str(last_err or "Gemini Vision failed"))
+    raise RuntimeError(errors[0] if errors else "Gemini Vision failed")
 
 
 def _call_openai_compat(
@@ -285,7 +366,7 @@ def recognize_with_cloud_vision(
                 safe_mime,
                 key,
                 "https://openrouter.ai/api/v1/chat/completions",
-                os.environ.get("OPENROUTER_VISION_MODEL", "google/gemini-2.0-flash-001"),
+                os.environ.get("OPENROUTER_VISION_MODEL", "google/gemini-2.5-flash"),
                 "openrouter-vision",
                 extra_headers={"X-Title": "OmniCalc"},
             )
@@ -323,7 +404,7 @@ def recognize_with_cloud_vision(
             safe_mime,
             openrouter_env,
             "https://openrouter.ai/api/v1/chat/completions",
-            os.environ.get("OPENROUTER_VISION_MODEL", "google/gemini-2.0-flash-001"),
+            os.environ.get("OPENROUTER_VISION_MODEL", "google/gemini-2.5-flash"),
             "openrouter-vision",
             extra_headers={"X-Title": "OmniCalc"},
         )
