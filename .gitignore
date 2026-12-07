@@ -1,0 +1,19 @@
+# Dependencies & virtualenvs
+node_modules/
+frontend/node_modules/
+backend/.venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Build outputs
+frontend/dist/
+dist/
+.vercel/
+
+# Editor / OS
+.DS_Store
+*.log
+.env
+.env.local

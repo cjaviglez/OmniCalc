@@ -1,0 +1,194 @@
+from fastapi.testclient import TestClient
+from app.main import app
+
+client = TestClient(app)
+
+
+def test_health():
+    r = client.get("/api/health")
+    assert r.status_code == 200
+    assert r.json()["engine"] == "sympy"
+
+
+def test_basic_exact_fraction_and_decimal():
+    r = client.post("/api/compute", json={"latex": r"\frac{1}{3} + \frac{1}{6}"})
+    data = r.json()
+    assert data["ok"] is True
+    assert data["exactLatex"] == r"\frac{1}{2}"
+    assert abs(data["numericValue"] - 0.5) < 1e-9
+
+
+def test_trig_degree_vs_radian():
+    r_deg = client.post("/api/compute", json={"latex": r"\sin(30)", "angleMode": "deg"})
+    assert r_deg.json()["exactLatex"] == r"\frac{1}{2}"
+
+    r_rad = client.post("/api/compute", json={"latex": r"\sin(\frac{\pi}{6})", "angleMode": "rad"})
+    assert r_rad.json()["exactLatex"] == r"\frac{1}{2}"
+
+
+def test_quadratic_equation_with_steps():
+    r = client.post("/api/steps", json={"latex": r"x^2 - 5x + 6 = 0"})
+    data = r.json()
+    assert data["ok"] is True
+    assert "2" in data["exactLatex"] and "3" in data["exactLatex"]
+    assert len(data["steps"]) >= 3
+
+
+def test_derivative_product_rule_steps():
+    r = client.post("/api/steps", json={"latex": r"\frac{d}{dx}\left(x^2 \sin(x)\right)"})
+    data = r.json()
+    assert data["ok"] is True
+    assert "cos" in data["exactLatex"]
+    assert any("Product Rule" in s["rule"] for s in data["steps"])
+
+
+def test_indefinite_integral_with_steps():
+    r = client.post("/api/steps", json={"latex": r"\int x^2 \, dx"})
+    data = r.json()
+    assert data["ok"] is True
+    assert "+ C" in data["exactLatex"]
+    assert any("Power Rule" in s["rule"] for s in data["steps"])
+
+
+def test_definite_integral_with_graph_hint_and_steps():
+    r = client.post("/api/steps", json={"latex": r"\int_{0}^{\pi} \sin\left(x\right)\,dx"})
+    data = r.json()
+    assert data["ok"] is True
+    assert data["exactLatex"] == "2"
+    assert abs(data["numericValue"] - 2.0) < 1e-9
+    assert len(data["graphHints"]) == 1
+    assert data["graphHints"][0]["type"] == "shaded_integral"
+    assert any("FTC" in s["rule"] for s in data["steps"])
+
+
+def test_limit_lhopital_sinx_over_x():
+    r = client.post("/api/steps", json={"latex": r"\lim_{x \to 0} \frac{\sin(x)}{x}"})
+    data = r.json()
+    assert data["ok"] is True
+    assert data["exactLatex"] == "1"
+    assert any("L'Hôpital" in s["rule"] for s in data["steps"])
+
+
+def test_summation_infinite_geometric():
+    r = client.post("/api/compute", json={"latex": r"\sum_{k=0}^{\infty} \frac{1}{2^k}"})
+    data = r.json()
+    assert data["ok"] is True
+    assert data["exactLatex"] == "2"
+
+
+def test_ode_harmonic():
+    r = client.post("/api/steps", json={"latex": r"y'' + y = 0"})
+    data = r.json()
+    assert data["ok"] is True
+    assert "sin" in data["exactLatex"] and "cos" in data["exactLatex"]
+
+
+def test_matrix_det_inverse_rref_eigen():
+    mat = r"\begin{pmatrix} 4 & 1 \\ 2 & 3 \end{pmatrix}"
+    r_det = client.post("/api/steps", json={"latex": rf"\det{mat}"})
+    assert r_det.json()["exactLatex"] == "10"
+    assert len(r_det.json()["steps"]) >= 2
+
+    r_eig = client.post("/api/steps", json={"latex": mat, "action": "eigenvals"})
+    assert "2" in r_eig.json()["exactLatex"] and "5" in r_eig.json()["exactLatex"]
+
+    r_inv = client.post("/api/compute", json={"latex": rf"{mat}^{{-1}}"})
+    assert r_inv.json()["ok"] is True
+    assert r"\frac{3}{10}" in r_inv.json()["exactLatex"]
+
+
+def test_non_elementary_definite_integral_fallback():
+    r = client.post("/api/compute", json={"latex": r"\int_{0}^{1} e^{-x^2}\,dx"})
+    data = r.json()
+    assert data["ok"] is True
+    assert data["numericValue"] is not None
+    assert abs(data["numericValue"] - 0.74682413) < 1e-5
+
+
+def test_ocr_photo_solve():
+    import io
+    from PIL import Image, ImageDraw, ImageFont
+
+    img = Image.new("RGB", (420, 120), "white")
+    draw = ImageDraw.Draw(img)
+    try:
+        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", 46)
+    except Exception:
+        font = ImageFont.load_default()
+    draw.text((28, 32), "2x + 6 = 14", fill="black", font=font)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    buf.seek(0)
+
+    r = client.post(
+        "/api/ocr",
+        files={"file": ("equation.png", buf.getvalue(), "image/png")},
+        data={"angleMode": "rad"},
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["ok"] is True
+    assert data["recognizedLatex"] != ""
+    assert data["solution"] is not None
+    assert data["solution"]["ok"] is True
+    assert "4" in data["solution"]["exactLatex"]
+    assert len(data["solution"]["steps"]) >= 2
+
+
+def test_ocr_lined_paper_photo():
+    import io
+    from PIL import Image, ImageDraw, ImageFont
+
+    img = Image.new("RGB", (560, 160), (252, 251, 248))
+    draw = ImageDraw.Draw(img)
+    # Draw faint blue notebook ruled lines like PhotoSolverModal sample photo
+    for y in range(36, 160, 36):
+        draw.line([(0, y), (560, y)], fill=(224, 232, 247), width=1)
+    try:
+        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", 52)
+    except Exception:
+        font = ImageFont.load_default()
+    draw.text((90, 48), "2x + 6 = 14", fill=(24, 24, 27), font=font)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+
+    r = client.post(
+        "/api/ocr",
+        files={"file": ("lined.png", buf.getvalue(), "image/png")},
+        data={"angleMode": "rad"},
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["ok"] is True
+    assert data["solution"]["ok"] is True
+    assert "4" in data["solution"]["exactLatex"]
+    assert data["elapsedMs"] < 8000
+
+
+def test_ocr_quadratic_photo():
+    import io
+    from PIL import Image, ImageDraw, ImageFont
+
+    img = Image.new("RGB", (560, 160), (252, 251, 248))
+    draw = ImageDraw.Draw(img)
+    try:
+        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", 52)
+    except Exception:
+        font = ImageFont.load_default()
+    draw.text((64, 48), "x² - 5x + 6 = 0", fill=(24, 24, 27), font=font)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+
+    r = client.post(
+        "/api/ocr",
+        files={"file": ("quad.png", buf.getvalue(), "image/png")},
+        data={"angleMode": "rad"},
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["ok"] is True
+    assert data["solution"]["ok"] is True
+    assert "2" in data["solution"]["exactLatex"] and "3" in data["solution"]["exactLatex"]
+
+
+
