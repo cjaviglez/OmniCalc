@@ -40,7 +40,7 @@ def _clean_logs(expr: sp.Basic) -> sp.Basic:
     if not isinstance(expr, sp.Basic) or not expr.has(sp.log):
         return expr
 
-    # Recombine split c*log(k) + c*log(x) -> c*log(k*x) inside Add expressions
+    # Recombine split c*log(x) + k*c*log(m) -> c*log((m**k)*x) inside Add expressions
     def _recombine_log_pair(node: sp.Expr) -> sp.Expr:
         if not isinstance(node, sp.Add):
             return node
@@ -57,14 +57,27 @@ def _clean_logs(expr: sp.Basic) -> sp.Basic:
                     if used[j]:
                         continue
                     coeff_j, log_j = terms[j].as_independent(sp.log, as_Add=False)
-                    if isinstance(log_j, sp.log) and sp.simplify(coeff_i - coeff_j) == 0:
-                        a1, a2 = log_i.args[0], log_j.args[0]
-                        if (a1.is_number and not a2.is_number) or (a2.is_number and not a1.is_number):
-                            used[i] = True
-                            used[j] = True
-                            out.append(coeff_i * sp.log(a1 * a2, evaluate=False))
-                            merged = True
-                            break
+                    if not isinstance(log_j, sp.log):
+                        continue
+                    a1, a2 = log_i.args[0], log_j.args[0]
+                    if a1.is_number == a2.is_number:
+                        continue
+                    if a1.is_number:
+                        num_arg, coeff_num = a1, coeff_i
+                        sym_arg, coeff_sym = a2, coeff_j
+                    else:
+                        num_arg, coeff_num = a2, coeff_j
+                        sym_arg, coeff_sym = a1, coeff_i
+                    if coeff_sym == 0:
+                        continue
+                    ratio = sp.simplify(coeff_num / coeff_sym)
+                    if isinstance(ratio, sp.Integer) and 1 <= int(ratio) <= 6:
+                        used[i] = True
+                        used[j] = True
+                        combined_arg = (num_arg ** int(ratio)) * sym_arg
+                        out.append(coeff_sym * sp.log(combined_arg, evaluate=False))
+                        merged = True
+                        break
                 if merged:
                     continue
             used[i] = True
