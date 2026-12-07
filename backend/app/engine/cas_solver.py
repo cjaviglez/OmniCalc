@@ -112,14 +112,14 @@ def _polish_antideriv(antideriv: sp.Expr) -> sp.Expr:
                 cand = trig_clean
         except Exception:
             pass
-    if not cand.has(sp.log):
+    if not cand.has(sp.log) and isinstance(cand, sp.Add):
         try:
             factored = sp.factor(cand)
             # Only adopt factored form if it extracts a symbolic factor (e.g. e^{3x}, x, cos(x)),
             # not if it merely merges mixed terms like x^3/3 + sin(x) -> (x^3 + 3*sin(x))/3
             if isinstance(factored, sp.Mul):
                 has_sym_factor = any(not a.is_number and not isinstance(a, sp.Add) for a in factored.args)
-                if has_sym_factor or not isinstance(cand, sp.Add):
+                if has_sym_factor:
                     # Clean leading double-negative like -((-sin(x) + cos(x))*exp(x))/2 -> (sin(x) - cos(x))*exp(x)/2
                     if any(a.is_number and a < 0 for a in factored.args):
                         add_args = [a for a in factored.args if isinstance(a, sp.Add)]
@@ -338,6 +338,15 @@ def solve_request(req: ComputeRequest) -> ComputeResponse:
             var = parsed.variable or sp.Symbol("x")
             integrand = _apply_parameters(parsed.expr, req.parameters, exclude={var.name})
             antideriv = sp.integrate(integrand, var)
+            if isinstance(antideriv, sp.Basic) and antideriv.has(sp.RootSum):
+                try:
+                    from sympy.integrals.manualintegrate import manualintegrate
+
+                    alt = manualintegrate(integrand, var)
+                    if not isinstance(alt, sp.Integral) and not alt.has(sp.RootSum):
+                        antideriv = alt
+                except Exception:
+                    pass
             if isinstance(antideriv, sp.Integral):
                 exact_tex = _tex(antideriv)
             else:
@@ -654,6 +663,8 @@ def _handle_expression_action(
     if not has_vars and action in ("auto", "evaluate", "simplify"):
         expr_sub = _apply_parameters(expr, req.parameters)
         exact = sp.simplify(expr_sub)
+        if exact.has(sp.I):
+            exact = sp.simplify(sp.expand_complex(exact))
         dec, num = _format_decimal(exact)
         steps: List[SolutionStep] = []
         if req.includeSteps:

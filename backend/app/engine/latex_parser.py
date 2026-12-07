@@ -237,6 +237,9 @@ def _latex_to_sympy_fallback(s: str, extra_locals: Optional[Dict[str, Any]] = No
         except ValueError:
             break
 
+    # Unwrap \operatorname{name} -> name (e.g. floor, ceil, gcd, lcm)
+    t = re.sub(r"\\operatorname\{([^}]+)\}", r"\1", t)
+
     # Replace \log_{base}(x)
     t = re.sub(r"\\log_\{([^}]+)\}\s*\(([^)]+)\)", r"log(\2, \1)", t)
     t = re.sub(r"\\log_([0-9a-zA-Z]+)\s*\(([^)]+)\)", r"log(\2, \1)", t)
@@ -371,15 +374,33 @@ def parse_latex_expr(
             # Make sure \log without base is base-10 while \ln is natural log
             antlr_s = re.sub(r"\\log(?![_\w])", r"\\log_{10}", s)
             expr = parse_latex(antlr_s)
+            # ANTLR parses x(x^2 + 1) as Function('x')(x^2 + 1); convert variable letters to multiplication
+            _var_like = {"x", "y", "z", "t", "u", "v", "w", "a", "b", "c", "k", "m", "n", "r", "p", "q"}
+            if expr is not None and isinstance(expr, sp.Basic):
+                expr = expr.replace(
+                    lambda n: isinstance(n, sp.Function)
+                    and type(n).__name__ in _var_like
+                    and len(n.args) == 1,
+                    lambda n: sp.Symbol(type(n).__name__) * n.args[0],
+                )
         except Exception:
             expr = None
 
     if expr is None:
         expr = _latex_to_sympy_fallback(s)
 
-    return _substitute_constants_and_degrees(
+    expr = _substitute_constants_and_degrees(
         expr, angle_mode=angle_mode, bound_vars=bound_vars, parameters=parameters
     )
+
+    # Flatten unevaluated ANTLR nested Add/Mul/log nodes so sp.integrate never silently drops terms
+    try:
+        if isinstance(expr, sp.Basic) and not expr.has(sp.Integral, sp.Derivative, sp.Sum, sp.Product, sp.Limit):
+            expr = expr.doit()
+    except Exception:
+        pass
+
+    return expr
 
 
 def _parse_matrix_block(s: str, angle_mode: str, parameters: Dict[str, float]) -> sp.Matrix:
@@ -435,8 +456,14 @@ def _parse_matrix_expression(
         if re.match(r"^\^\{?(\d+)\}?$", suffix):
             power = int(re.findall(r"\d+", suffix)[0])
             return ParsedInput(kind="matrix", expr=mat**power, matrix_op="evaluate", raw_cleaned=s)
-        if prefix and prefix.endswith("*"):
-            scalar = parse_latex_expr(prefix[:-1], angle_mode=angle_mode, parameters=parameters)
+        if prefix:
+            clean_pref = re.sub(r"(?:\\cdot|\\times|\*)\s*$", "", prefix).strip()
+            if clean_pref == "-":
+                scalar = sp.Integer(-1)
+            elif clean_pref == "+":
+                scalar = sp.Integer(1)
+            else:
+                scalar = parse_latex_expr(clean_pref, angle_mode=angle_mode, parameters=parameters)
             return ParsedInput(kind="matrix", expr=scalar * mat, matrix_op="evaluate", raw_cleaned=s)
         return ParsedInput(kind="matrix", expr=mat, matrix_op="evaluate", raw_cleaned=s)
 
