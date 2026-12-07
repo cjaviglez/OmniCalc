@@ -1,0 +1,18 @@
+{
+  "name": "OmniCalc — Universal Math Calculator & Graph Lab",
+  "short_name": "OmniCalc",
+  "description": "Universal symbolic calculator, step-by-step photo math solver, and interactive 2D Graph Lab.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f7f6f3",
+  "theme_color": "#2563eb",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

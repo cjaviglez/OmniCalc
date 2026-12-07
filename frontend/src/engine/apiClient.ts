@@ -117,12 +117,7 @@ export async function computeExpression(
     parameters,
     includeSteps = true,
     signal,
-    backendOnline,
   } = options;
-
-  if (!backendOnline) {
-    return evaluateLocally(latex, angleMode, parameters);
-  }
 
   try {
     const endpoint = includeSteps ? '/api/steps' : '/api/compute';

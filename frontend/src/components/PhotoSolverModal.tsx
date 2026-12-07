@@ -161,6 +161,7 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
   const [visionKeyDraft, setVisionKeyDraft] = useState(() => getSavedVisionKey());
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mobileCameraInputRef = useRef<HTMLInputElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const editFieldHandleRef = useRef<MathInputHandle | null>(null);
@@ -427,6 +428,19 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
                 e.target.value = '';
               }}
             />
+            <input
+              ref={mobileCameraInputRef}
+              id="photo-mobile-camera-input"
+              type="file"
+              accept="image/*"
+              capture="environment"
+              hidden
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void processNewImage(file, file.name || 'camera-photo.jpg');
+                e.target.value = '';
+              }}
+            />
 
             {cameraActive ? (
               <div className="camera-stage">
@@ -541,7 +555,17 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
                 <Upload size={14} />
                 <span>{previewUrl ? 'Replace Image' : 'Upload Image'}</span>
               </button>
-              <button type="button" className="secondary-btn" onClick={startCamera}>
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => {
+                  if (window.innerWidth <= 768 && mobileCameraInputRef.current) {
+                    mobileCameraInputRef.current.click();
+                  } else {
+                    void startCamera();
+                  }
+                }}
+              >
                 <Camera size={14} />
                 <span>Use Camera</span>
               </button>
@@ -694,7 +718,8 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
                       </div>
                       {solution.decimalLatex && solution.decimalLatex !== solution.exactLatex && (
                         <div className="photo-decimal-sub">
-                          ≈ <code>{solution.decimalLatex}</code>
+                          <span className="photo-decimal-prefix">≈</span>
+                          <MathDisplay latex={solution.decimalLatex} />
                         </div>
                       )}
                     </div>

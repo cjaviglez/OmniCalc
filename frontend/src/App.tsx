@@ -40,7 +40,7 @@ import { PhotoSolverModal } from './components/PhotoSolverModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import type { MathInputHandle } from './components/MathInput';
 
-const STORAGE_KEY = 'omnicalc_workspace_v1';
+const STORAGE_KEY = 'omnicalc_workspace_v2';
 
 let nextIdCounter = 1;
 function genId(): string {
@@ -58,35 +58,8 @@ function createInitialExpressions(): ExpressionItem[] {
   return [
     {
       id: genId(),
-      latex: '\\int_{0}^{\\pi} \\sin\\left(x\\right)\\,dx',
+      latex: '',
       color: CURVE_PALETTE[0],
-      visible: true,
-      lineStyle: 'solid',
-      showDecimal: false,
-    },
-    {
-      id: genId(),
-      latex: 'y = a\\cos\\left(x\\right)',
-      color: CURVE_PALETTE[1],
-      visible: true,
-      lineStyle: 'solid',
-      showDecimal: false,
-    },
-    {
-      id: genId(),
-      latex: 'a = 1',
-      color: CURVE_PALETTE[2],
-      visible: true,
-      lineStyle: 'solid',
-      showDecimal: false,
-      sliderVar: 'a',
-      sliderValue: 1,
-      slider: { min: -4, max: 4, step: 0.1, playing: false, direction: 1, speed: 1 },
-    },
-    {
-      id: genId(),
-      latex: 'x^2 - 5x + 6 = 0',
-      color: CURVE_PALETTE[3],
       visible: true,
       lineStyle: 'solid',
       showDecimal: false,
@@ -102,7 +75,7 @@ function loadSavedWorkspace(): {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      return { expressions: createInitialExpressions(), theme: 'light', mode: 'studio' };
+      return { expressions: createInitialExpressions(), theme: 'light', mode: 'calculator' };
     }
     const parsed = JSON.parse(raw);
     const exprs: ExpressionItem[] =
@@ -116,10 +89,10 @@ function loadSavedWorkspace(): {
           }))
         : createInitialExpressions();
     const theme = parsed.theme === 'dark' ? 'dark' : 'light';
-    const mode: WorkspaceMode = parsed.mode === 'calculator' ? 'calculator' : 'studio';
+    const mode: WorkspaceMode = parsed.mode === 'studio' ? 'studio' : 'calculator';
     return { expressions: exprs, theme, mode };
   } catch {
-    return { expressions: createInitialExpressions(), theme: 'light', mode: 'studio' };
+    return { expressions: createInitialExpressions(), theme: 'light', mode: 'calculator' };
   }
 }
 
@@ -358,7 +331,8 @@ export function App() {
   useEffect(() => {
     if (!isUnlocked) return;
     for (const item of expressions) {
-      if (item.latex.trim() && !item.sliderVar && !item.result && !item.loading) {
+      const needsUpgrade = !item.result || (backendOnline && item.result.engine === 'local');
+      if (item.latex.trim() && !item.sliderVar && needsUpgrade && !item.loading) {
         runComputeForExpr(item.id, item.latex, item.activeAction ?? 'auto', true);
       }
     }
@@ -581,17 +555,27 @@ export function App() {
     handleAddExpression('');
   };
 
-  // In standalone Calculator mode, automatically show the active/focused calculation's steps side-by-side!
+  // On desktop Calculator mode, show focused steps inline; on mobile phones open Steps only on explicit tap
+  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 768 : false
+  );
+
+  useEffect(() => {
+    const onResize = () => setIsCompactViewport(window.innerWidth <= 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
   const activeStepsResult = useMemo(() => {
     const explicit = stepsExprId ? expressions.find((e) => e.id === stepsExprId)?.result : null;
     if (explicit) return explicit;
-    if (mode === 'calculator') {
+    if (mode === 'calculator' && !isCompactViewport) {
       const focusedRes = focusedId ? expressions.find((e) => e.id === focusedId)?.result : null;
       if (focusedRes?.ok) return focusedRes;
       return expressions.find((e) => e.result?.ok)?.result ?? null;
     }
     return null;
-  }, [stepsExprId, expressions, mode, focusedId]);
+  }, [stepsExprId, expressions, mode, focusedId, isCompactViewport]);
 
   const definedSliderVars = useMemo(
     () => new Set(expressions.filter((e) => e.sliderVar).map((e) => e.sliderVar!)),
@@ -630,7 +614,10 @@ export function App() {
         }}
         onModeChange={(nextMode) => {
           setMode(nextMode);
-          if (nextMode === 'studio') setGraphRailOpen(true);
+          if (nextMode === 'studio') {
+            setGraphRailOpen(true);
+            if (isCompactViewport) setKeypadOpen(false);
+          }
         }}
         onAngleModeChange={handleAngleModeChange}
         onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}

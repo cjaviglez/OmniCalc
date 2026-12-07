@@ -23,6 +23,11 @@ describe('cleanBrowserOcrMath', () => {
     const out = cleanBrowserOcrMath('Evaluate the following integral.\n[xIn6xdx');
     expect(out).toBe('\\int x \\ln\\left(6x\\right) \\,dx');
   });
+
+  it('stitches multi-line definite integral bounds and cleans bare trig functions', () => {
+    expect(cleanBrowserOcrMath('8\n/ In x dx\n2')).toBe('\\int_{2}^{8} \\ln\\left(x\\right) \\,dx');
+    expect(cleanBrowserOcrMath('sin x + cos x')).toBe('\\sin\\left(x\\right) + \\cos\\left(x\\right)');
+  });
 });
 
 describe('extractLatexFromTexify', () => {

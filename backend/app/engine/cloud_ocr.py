@@ -46,6 +46,8 @@ Return ONLY a valid JSON object (no markdown fences, no commentary) with this ex
 
 Critical LaTeX & action rules:
 - If the image already contains an integral sign (e.g. \\int_{2}^{8} \\ln x\\,dx or \\int x^7 \\ln(6x)\\,dx), put the full integral in "latex" and set "action": "auto".
+- Pay extreme attention to integral bounds (lower bound at the bottom of \\int, upper bound at the top of \\int) and floating exponents (like x^7, x^2, e^{-x^2}).
+- If the image shows a system of 2+ equations, join them with a semicolon in "latex" (e.g. "2x + y = 7; x - y = 2") and set "action": "auto".
 - If the instruction asks to find the area under f(x) from a to b, write the definite integral \\int_{a}^{b} f(x)\\,dx in "latex" and set "action": "auto".
 - If the instruction says "Find the derivative of f(x) = ..." or "Differentiate ...", put the expression in "latex" (or \\frac{d}{dx}(...)) and set "action": "differentiate".
 - If the instruction says "Factor ..." set "action": "factor"; "Expand ..." -> "expand"; "Partial fractions" -> "apart"; "Taylor/Maclaurin series" -> "series"; "Solve ..." -> "solve"; "Determinant" -> "det"; "Inverse" -> "inverse"; "RREF / row reduce" -> "rref"; "Eigenvalues" -> "eigenvals".

@@ -172,10 +172,36 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
     return best;
   };
 
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{
+    startDist: number;
+    startVp: GraphViewport;
+    midX: number;
+    midY: number;
+  } | null>(null);
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const px = e.clientX - rect.left;
     const py = e.clientY - rect.top;
+
+    activePointersRef.current.set(e.pointerId, { x: px, y: py });
+    e.currentTarget.setPointerCapture(e.pointerId);
+
+    // Start 2-finger pinch-to-zoom on touchscreens
+    if (activePointersRef.current.size === 2) {
+      dragRef.current = null;
+      setTrace(null);
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      pinchRef.current = {
+        startDist: dist,
+        startVp: viewport,
+        midX: (pts[0].x + pts[1].x) / 2,
+        midY: (pts[0].y + pts[1].y) / 2,
+      };
+      return;
+    }
 
     // Check POI click first
     const hitPoi = findNearestPoi(px, py);
@@ -189,10 +215,9 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
       return;
     }
 
-    // Check if pressing directly on a curve -> Desmos live curve trace!
+    // Check if pressing directly on a curve -> live curve trace
     const hitCurve = findNearestCurve(px, py);
     if (hitCurve && e.button === 0 && !e.shiftKey) {
-      e.currentTarget.setPointerCapture(e.pointerId);
       setTrace({
         x: hitCurve.x,
         y: hitCurve.y,
@@ -211,7 +236,6 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
     }
 
     // Otherwise pan the canvas
-    e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = {
       mode: 'pan',
       startX: px,
@@ -225,6 +249,30 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
     const rect = e.currentTarget.getBoundingClientRect();
     const px = e.clientX - rect.left;
     const py = e.clientY - rect.top;
+
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: px, y: py });
+    }
+
+    // Active 2-finger pinch-to-zoom
+    if (pinchRef.current && activePointersRef.current.size === 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      const curDist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      const scale = pinchRef.current.startDist / curDist;
+      const { startVp, midX, midY } = pinchRef.current;
+      const wx = screenToWorldX(midX, startVp, size.width);
+      const wy = screenToWorldY(midY, startVp, size.height);
+      const next: GraphViewport = {
+        xMin: wx + (startVp.xMin - wx) * scale,
+        xMax: wx + (startVp.xMax - wx) * scale,
+        yMin: wy + (startVp.yMin - wy) * scale,
+        yMax: wy + (startVp.yMax - wy) * scale,
+      };
+      if (next.xMax - next.xMin >= 1e-6 && next.xMax - next.xMin <= 1e8) {
+        onViewportChange(next);
+      }
+      return;
+    }
 
     const drag = dragRef.current;
     if (drag) {
@@ -263,6 +311,10 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size < 2) {
+      pinchRef.current = null;
+    }
     if (dragRef.current) {
       if (dragRef.current.mode === 'trace') {
         setTrace(null);

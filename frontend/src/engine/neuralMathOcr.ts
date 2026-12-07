@@ -4,6 +4,7 @@
  * and extracts both the written instruction action and clean LaTeX formula.
  */
 import type { ComputeAction } from '../types/math';
+import { prepareImageForNeuralOcr } from './ocrPreprocess';
 
 export type NeuralOcrProgress = {
   status: string;
@@ -138,7 +139,8 @@ export async function recognizeMathWithNeuralBrowser(
   const pipe = await getTexifyPipeline(onProgress);
 
   onProgress?.({ status: 'recognizing' });
-  const objectUrl = URL.createObjectURL(blob);
+  const prepped = await prepareImageForNeuralOcr(blob);
+  const objectUrl = URL.createObjectURL(prepped);
   try {
     const out = await pipe(objectUrl, { max_new_tokens: 192 });
     const rawText = Array.isArray(out)
