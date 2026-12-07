@@ -380,6 +380,7 @@ export function compileExpressionItem(
     visible: item.visible,
     lineStyle: item.lineStyle,
     freeParams: [],
+    tableXs: item.showTable ? item.tableXs : undefined,
   };
 
   const s = normalizeForCe(item.latex);

@@ -7,24 +7,94 @@ import re
 import time
 import urllib.error
 import urllib.request
-from typing import Optional, Tuple
+from dataclasses import dataclass
+from typing import Optional
 
-_SYSTEM_PROMPT = (
-    "You are a precise mathematical OCR engine like Photomath. "
-    "Transcribe the mathematical expression, equation, integral, derivative, limit, or matrix "
-    "shown in the image into a single clean standard LaTeX string.\n"
-    "Rules:\n"
-    "- Return ONLY the raw LaTeX expression. No markdown fences, no $ signs, no explanation, no prose.\n"
-    "- Use standard LaTeX: \\frac{a}{b}, \\sqrt{x}, \\int_{a}^{b} f(x)\\,dx, \\frac{d}{dx}(...), "
-    "\\lim_{x\\to a}, \\sum_{k=a}^{b}, \\begin{pmatrix}...\\end{pmatrix}, \\sin, \\cos, \\pi.\n"
-    "- Preserve exponents (x^2), radicals (\\sqrt{64 - x^2}), bounds, and differentials (dx) accurately.\n"
-    "- Ignore problem numbers (like '1.' or 'a)') or ruled notebook lines."
-)
+from app.schemas import ActionType
+
+_VALID_ACTIONS = {
+    "auto",
+    "evaluate",
+    "simplify",
+    "solve",
+    "factor",
+    "expand",
+    "apart",
+    "differentiate",
+    "integrate",
+    "limit",
+    "series",
+    "det",
+    "inverse",
+    "transpose",
+    "rref",
+    "eigenvals",
+    "ode",
+}
+
+_VISION_PROMPT = """You are an expert Photomath-grade mathematical vision parser.
+Look carefully at the screenshot or photo. Read BOTH the written instructions (e.g., "Evaluate the following integral", "Find the derivative of...", "Factor completely", "Find the area under y = ... from 0 to 8", "Solve for x", "Find the eigenvalues") AND the 2D mathematical expression (including integral bounds, floating exponents like x^7, stacked fractions, radicals, limits, matrices, and handwriting).
+
+Return ONLY a valid JSON object (no markdown fences, no commentary) with this exact schema:
+{
+  "instruction": "short quote of the task instruction shown in the image, or null if only an expression is shown",
+  "action": "one of: auto | evaluate | simplify | solve | factor | expand | apart | differentiate | integrate | limit | series | det | inverse | transpose | rref | eigenvals | ode",
+  "latex": "the exact clean LaTeX expression to pass into SymPy",
+  "variable": "primary variable name like 'x', 't', or null",
+  "summary": "one short plain-English sentence describing what will be computed"
+}
+
+Critical LaTeX & action rules:
+- If the image already contains an integral sign (e.g. \\int_{2}^{8} \\ln x\\,dx or \\int x^7 \\ln(6x)\\,dx), put the full integral in "latex" and set "action": "auto".
+- If the instruction asks to find the area under f(x) from a to b, write the definite integral \\int_{a}^{b} f(x)\\,dx in "latex" and set "action": "auto".
+- If the instruction says "Find the derivative of f(x) = ..." or "Differentiate ...", put the expression in "latex" (or \\frac{d}{dx}(...)) and set "action": "differentiate".
+- If the instruction says "Factor ..." set "action": "factor"; "Expand ..." -> "expand"; "Partial fractions" -> "apart"; "Taylor/Maclaurin series" -> "series"; "Solve ..." -> "solve"; "Determinant" -> "det"; "Inverse" -> "inverse"; "RREF / row reduce" -> "rref"; "Eigenvalues" -> "eigenvals".
+- Use standard LaTeX: \\frac{a}{b}, \\sqrt{64 - x^2}, \\int_{a}^{b} ...\\,dx, \\ln\\left(6x\\right), \\sin\\left(x\\right), \\pi, \\begin{pmatrix}a & b \\\\ c & d\\end{pmatrix}.
+- Double-check every exponent, minus sign, radical, and integral bound carefully!
+- Ignore problem numbers like "1.", "a)", or watermark/UI chrome."""
+
+
+@dataclass
+class VisionParseResult:
+    latex: str
+    action: ActionType
+    variable: Optional[str]
+    instruction: Optional[str]
+    summary: Optional[str]
+    engine: str
+    elapsed_ms: int
+
+
+def detect_instruction_action(text: Optional[str]) -> tuple[ActionType, Optional[str]]:
+    """Infer SymPy action from English instructions found in OCR text."""
+    if not text:
+        return "auto", None
+    low = text.lower()
+    patterns: list[tuple[str, ActionType, str]] = [
+        (r"\b(?:partial\s+fraction|decompose)\b", "apart", "Partial fraction decomposition"),
+        (r"\b(?:taylor|maclaurin)\s+series\b", "series", "Find Taylor/Maclaurin series"),
+        (r"\b(?:eigenvalue|eigenvalues)\b", "eigenvals", "Find eigenvalues"),
+        (r"\b(?:rref|row\s+reduc|reduced\s+row)\b", "rref", "Compute reduced row echelon form"),
+        (r"\b(?:determinant|\bdet\b)\b", "det", "Find determinant"),
+        (r"\b(?:inverse\s+matrix|find\s+the\s+inverse)\b", "inverse", "Find matrix inverse"),
+        (r"\b(?:transpose)\b", "transpose", "Find transpose"),
+        (r"\b(?:second\s+derivative|differentiate|find\s+the\s+derivative|derivative\s+of)\b", "differentiate", "Differentiate"),
+        (r"\b(?:antiderivative|indefinite\s+integral|integrate|evaluate\s+the.*integral)\b", "auto", "Evaluate integral"),
+        (r"\b(?:factor\s+completely|factorize|factor\s+the)\b", "factor", "Factor expression"),
+        (r"\b(?:expand\s+the|multiply\s+out)\b", "expand", "Expand expression"),
+        (r"\b(?:simplify)\b", "simplify", "Simplify expression"),
+        (r"\b(?:differential\s+equation|\bode\b)\b", "ode", "Solve differential equation"),
+        (r"\b(?:solve\s+for|find\s+the\s+roots|find\s+all\s+solutions|solve\s+the\s+equation)\b", "solve", "Solve equation"),
+    ]
+    for pat, action, label in patterns:
+        if re.search(pat, low):
+            return action, label
+    return "auto", None
 
 
 def _strip_latex_fences(text: str) -> str:
     s = text.strip()
-    s = re.sub(r"^```(?:latex|tex)?\s*", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"^```(?:json|latex|tex)?\s*", "", s, flags=re.IGNORECASE)
     s = re.sub(r"\s*```$", "", s)
     s = re.sub(r"^\$+|\$+$", "", s).strip()
     s = re.sub(r"^\\\[|\\\]$", "", s).strip()
@@ -32,39 +102,69 @@ def _strip_latex_fences(text: str) -> str:
     return s.strip()
 
 
-def recognize_with_gemini_vision(
-    image_bytes: bytes,
-    mime_type: str = "image/png",
-    api_key: Optional[str] = None,
-) -> Optional[Tuple[str, str, int]]:
-    """
-    Zero-dependency Gemini Vision Math-to-LaTeX OCR using Python stdlib urllib.
-    Works natively on Vercel Python Serverless Functions with 0 extra pip packages.
-    Returns (latex, engine_name, elapsed_ms) or None if no key is configured.
-    """
-    key = (api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
-    if not key:
-        return None
+def _parse_vision_json(raw_text: str, engine: str, elapsed_ms: int) -> VisionParseResult:
+    cleaned = _strip_latex_fences(raw_text)
+    # Try locating a JSON object in the model output
+    json_match = re.search(r"\{[\s\S]*\}", cleaned)
+    if json_match:
+        try:
+            obj = json.loads(json_match.group(0))
+            latex = _strip_latex_fences(str(obj.get("latex") or ""))
+            raw_act = str(obj.get("action") or "auto").strip().lower()
+            action: ActionType = raw_act if raw_act in _VALID_ACTIONS else "auto"  # type: ignore
+            # If latex already has \int, \frac{d}{dx}, \lim, keep action="auto" so parser routes cleanly
+            if latex.startswith("\\int") or latex.startswith("\\lim") or latex.startswith("\\frac{d"):
+                action = "auto"
+            var = obj.get("variable")
+            if isinstance(var, str):
+                var = var.strip() or None
+            else:
+                var = None
+            instr = obj.get("instruction")
+            summary = obj.get("summary")
+            return VisionParseResult(
+                latex=latex,
+                action=action,
+                variable=var,
+                instruction=str(instr).strip() if instr else None,
+                summary=str(summary).strip() if summary else None,
+                engine=engine,
+                elapsed_ms=elapsed_ms,
+            )
+        except Exception:
+            pass
 
+    # Fallback if model returned raw LaTeX instead of JSON
+    action, instr = detect_instruction_action(cleaned)
+    return VisionParseResult(
+        latex=cleaned,
+        action=action,
+        variable=None,
+        instruction=instr,
+        summary=None,
+        engine=engine,
+        elapsed_ms=elapsed_ms,
+    )
+
+
+def _call_gemini(image_bytes: bytes, mime_type: str, key: str) -> VisionParseResult:
     t0 = time.perf_counter()
     b64_img = base64.b64encode(image_bytes).decode("ascii")
-    safe_mime = mime_type if mime_type and mime_type.startswith("image/") else "image/png"
-
     payload = {
         "contents": [
             {
                 "parts": [
-                    {"text": _SYSTEM_PROMPT},
-                    {"inline_data": {"mime_type": safe_mime, "data": b64_img}},
+                    {"text": _VISION_PROMPT},
+                    {"inline_data": {"mime_type": mime_type, "data": b64_img}},
                 ]
             }
         ],
         "generationConfig": {
             "temperature": 0.0,
-            "maxOutputTokens": 256,
+            "maxOutputTokens": 512,
+            "responseMimeType": "application/json",
         },
     }
-
     url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
         f"gemini-2.5-flash:generateContent?key={key}"
@@ -75,19 +175,134 @@ def recognize_with_gemini_vision(
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-
     try:
-        with urllib.request.urlopen(req, timeout=14) as resp:
+        with urllib.request.urlopen(req, timeout=16) as resp:
             body = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="ignore")[:240]
-        raise RuntimeError(f"Vision API HTTP {exc.code}: {detail}") from exc
-    except Exception as exc:
-        raise RuntimeError(f"Vision API request failed: {exc}") from exc
+        raise RuntimeError(f"Gemini Vision HTTP {exc.code}: {detail}") from exc
 
     candidates = body.get("candidates") or []
     parts = (candidates[0].get("content") or {}).get("parts") or [] if candidates else []
     raw_text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
-    latex = _strip_latex_fences(raw_text)
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
-    return latex, "gemini-vision", elapsed_ms
+    return _parse_vision_json(raw_text, "gemini-2.5-flash", elapsed_ms)
+
+
+def _call_openai_compat(
+    image_bytes: bytes,
+    mime_type: str,
+    key: str,
+    url: str,
+    model: str,
+    engine_label: str,
+) -> VisionParseResult:
+    t0 = time.perf_counter()
+    b64_img = base64.b64encode(image_bytes).decode("ascii")
+    data_url = f"data:{mime_type};base64,{b64_img}"
+    payload = {
+        "model": model,
+        "temperature": 0.0,
+        "max_tokens": 512,
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": _VISION_PROMPT},
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                ],
+            }
+        ],
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {key}",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=16) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="ignore")[:240]
+        raise RuntimeError(f"{engine_label} HTTP {exc.code}: {detail}") from exc
+
+    choices = body.get("choices") or []
+    raw_text = (choices[0].get("message") or {}).get("content", "") if choices else ""
+    elapsed_ms = int((time.perf_counter() - t0) * 1000)
+    return _parse_vision_json(str(raw_text), engine_label, elapsed_ms)
+
+
+def recognize_with_cloud_vision(
+    image_bytes: bytes,
+    mime_type: str = "image/png",
+    explicit_key: Optional[str] = None,
+) -> Optional[VisionParseResult]:
+    """
+    Auto-detect and call Gemini (AIza...), Groq (gsk_...), or OpenAI (sk-...) Vision AI
+    to read BOTH screenshot instructions and 2D math expressions into structured SymPy inputs.
+    """
+    safe_mime = mime_type if mime_type and mime_type.startswith("image/") else "image/png"
+    key = (explicit_key or "").strip()
+
+    # Auto-detect provider from user-supplied key prefix
+    if key:
+        if key.startswith("gsk_"):
+            return _call_openai_compat(
+                image_bytes,
+                safe_mime,
+                key,
+                "https://api.groq.com/openai/v1/chat/completions",
+                "meta-llama/llama-4-scout-17b-16e-instruct",
+                "groq-vision",
+            )
+        if key.startswith("sk-"):
+            return _call_openai_compat(
+                image_bytes,
+                safe_mime,
+                key,
+                "https://api.openai.com/v1/chat/completions",
+                "gpt-4o-mini",
+                "openai-vision",
+            )
+        return _call_gemini(image_bytes, safe_mime, key)
+
+    # Check server environment variables (Vercel Dashboard -> Settings -> Environment Variables)
+    gemini_env = os.environ.get("GEMINI_API_KEY", "").strip()
+    if gemini_env:
+        return _call_gemini(image_bytes, safe_mime, gemini_env)
+
+    groq_env = os.environ.get("GROQ_API_KEY", "").strip()
+    if groq_env:
+        return _call_openai_compat(
+            image_bytes,
+            safe_mime,
+            groq_env,
+            "https://api.groq.com/openai/v1/chat/completions",
+            "meta-llama/llama-4-scout-17b-16e-instruct",
+            "groq-vision",
+        )
+
+    openai_env = os.environ.get("OPENAI_API_KEY", "").strip()
+    if openai_env:
+        return _call_openai_compat(
+            image_bytes,
+            safe_mime,
+            openai_env,
+            "https://api.openai.com/v1/chat/completions",
+            "gpt-4o-mini",
+            "openai-vision",
+        )
+
+    return None
+
+
+def has_server_cloud_vision() -> bool:
+    return bool(
+        os.environ.get("GEMINI_API_KEY", "").strip()
+        or os.environ.get("GROQ_API_KEY", "").strip()
+        or os.environ.get("OPENAI_API_KEY", "").strip()
+    )

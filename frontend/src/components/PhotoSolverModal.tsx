@@ -2,16 +2,18 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   CheckCircle2,
+  Crop,
   ImagePlus,
   Loader2,
   PlusCircle,
   RefreshCw,
+  RotateCcw,
   Settings2,
   Sparkles,
   Upload,
   X,
 } from 'lucide-react';
-import type { AngleMode, ComputeResult, OcrResult } from '../types/math';
+import type { AngleMode, ComputeAction, ComputeResult, OcrResult } from '../types/math';
 import {
   computeExpression,
   getSavedVisionKey,
@@ -27,6 +29,13 @@ interface PhotoSolverModalProps {
   backendOnline: boolean;
   onClose: () => void;
   onAddToWorkspace: (latex: string, solution?: ComputeResult | null) => void;
+}
+
+interface CropRect {
+  x: number; // normalized 0..1
+  y: number;
+  w: number;
+  h: number;
 }
 
 interface SampleCard {
@@ -45,11 +54,29 @@ const SAMPLE_PHOTOS: SampleCard[] = [
 const QUICK_FIX_KEYS: Array<{ label: string; insert: string }> = [
   { label: '√□', insert: '\\sqrt{#0}' },
   { label: 'x²', insert: '^2' },
+  { label: 'xⁿ', insert: '^{#0}' },
   { label: 'a/b', insert: '\\frac{#0}{#?}' },
   { label: '∫ₐᵇ', insert: '\\int_{#0}^{#?}#?\\,dx' },
+  { label: '∫', insert: '\\int #0\\,dx' },
   { label: 'd/dx', insert: '\\frac{d}{dx}\\left(#0\\right)' },
-  { label: 'π', insert: '\\pi' },
+  { label: 'ln', insert: '\\ln\\left(#0\\right)' },
   { label: '=', insert: '=' },
+];
+
+const ACTION_OPTIONS: Array<{ value: ComputeAction; label: string }> = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'solve', label: 'Solve' },
+  { value: 'differentiate', label: 'Differentiate' },
+  { value: 'integrate', label: 'Integrate' },
+  { value: 'factor', label: 'Factor' },
+  { value: 'expand', label: 'Expand' },
+  { value: 'simplify', label: 'Simplify' },
+  { value: 'apart', label: 'Partial Fractions' },
+  { value: 'series', label: 'Taylor Series' },
+  { value: 'det', label: 'Determinant' },
+  { value: 'inverse', label: 'Inverse' },
+  { value: 'rref', label: 'RREF' },
+  { value: 'eigenvals', label: 'Eigenvalues' },
 ];
 
 function createSampleMathImageBlob(text: string): Promise<Blob> {
@@ -85,6 +112,31 @@ function createSampleMathImageBlob(text: string): Promise<Blob> {
   });
 }
 
+async function cropImageBlob(source: Blob, rect: CropRect): Promise<Blob> {
+  const bitmap = await createImageBitmap(source);
+  const sx = Math.max(0, Math.round(rect.x * bitmap.width));
+  const sy = Math.max(0, Math.round(rect.y * bitmap.height));
+  const sw = Math.max(12, Math.round(rect.w * bitmap.width));
+  const sh = Math.max(12, Math.round(rect.h * bitmap.height));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = sw;
+  canvas.height = sh;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    bitmap.close();
+    return source;
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, sw, sh);
+  ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, sw, sh);
+  bitmap.close();
+
+  return await new Promise<Blob>((resolve) => {
+    canvas.toBlob((b) => resolve(b ?? source), 'image/png');
+  });
+}
+
 export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
   open,
   angleMode,
@@ -94,14 +146,16 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
 }) => {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [lastBlob, setLastBlob] = useState<{ blob: Blob; name: string } | null>(null);
+  const [cropRect, setCropRect] = useState<CropRect | null>(null);
   const [scanning, setScanning] = useState(false);
-  const [scanStatus, setScanStatus] = useState('Recognizing math symbols and generating step-by-step solution…');
+  const [scanStatus, setScanStatus] = useState('Scanning screenshot & reading instructions…');
   const [solving, setSolving] = useState(false);
   const [ocrResult, setOcrResult] = useState<OcrResult | null>(null);
   const [editedLatex, setEditedLatex] = useState('');
+  const [selectedAction, setSelectedAction] = useState<ComputeAction>('auto');
   const [solution, setSolution] = useState<ComputeResult | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [dragging, setDragging] = useState(false);
+  const [draggingFile, setDraggingFile] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [visionSettingsOpen, setVisionSettingsOpen] = useState(false);
   const [visionKeyDraft, setVisionKeyDraft] = useState(() => getSavedVisionKey());
@@ -110,6 +164,8 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const editFieldHandleRef = useRef<MathInputHandle | null>(null);
+  const cropStageRef = useRef<HTMLDivElement | null>(null);
+  const cropDragRef = useRef<{ startX: number; startY: number } | null>(null);
 
   const stopCamera = useCallback(() => {
     if (streamRef.current) {
@@ -125,15 +181,10 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
     }
   }, [open, stopCamera]);
 
-  const processBlob = useCallback(
-    async (blob: Blob, filename = 'math-photo.png') => {
-      stopCamera();
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
-      const url = URL.createObjectURL(blob);
-      setPreviewUrl(url);
-      setLastBlob({ blob, name: filename });
+  const runScanOnBlob = useCallback(
+    async (blob: Blob, filename: string) => {
       setScanning(true);
-      setScanStatus('Recognizing math symbols and generating step-by-step solution…');
+      setScanStatus('Scanning screenshot & reading instructions…');
       setError(null);
       setOcrResult(null);
       setSolution(null);
@@ -143,6 +194,7 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
         setOcrResult(res);
         if (res.ok) {
           setEditedLatex(res.recognizedLatex);
+          setSelectedAction((res.detectedAction as ComputeAction) || 'auto');
           setSolution(res.solution ?? null);
         } else {
           setError(res.error ?? 'Unable to recognize math in this image.');
@@ -153,7 +205,20 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
         setScanning(false);
       }
     },
-    [angleMode, previewUrl, stopCamera]
+    [angleMode]
+  );
+
+  const processNewImage = useCallback(
+    async (blob: Blob, filename = 'math-photo.png') => {
+      stopCamera();
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      const url = URL.createObjectURL(blob);
+      setPreviewUrl(url);
+      setLastBlob({ blob, name: filename });
+      setCropRect(null);
+      await runScanOnBlob(blob, filename);
+    },
+    [previewUrl, runScanOnBlob, stopCamera]
   );
 
   useEffect(() => {
@@ -166,7 +231,7 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
           const file = item.getAsFile();
           if (file) {
             e.preventDefault();
-            void processBlob(file, file.name || 'pasted-math.png');
+            void processNewImage(file, file.name || 'pasted-math.png');
           }
           break;
         }
@@ -174,7 +239,7 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
     };
     window.addEventListener('paste', handlePaste);
     return () => window.removeEventListener('paste', handlePaste);
-  }, [open, processBlob]);
+  }, [open, processNewImage]);
 
   const startCamera = async () => {
     setError(null);
@@ -205,17 +270,18 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     canvas.toBlob((blob) => {
-      if (blob) void processBlob(blob, 'camera-capture.png');
+      if (blob) void processNewImage(blob, 'camera-capture.png');
     }, 'image/png');
   };
 
-  const handleResolveEdited = async () => {
+  const handleResolveEdited = async (overrideAction?: ComputeAction) => {
     if (!editedLatex.trim()) return;
+    const act = overrideAction ?? selectedAction;
     setSolving(true);
     setError(null);
     try {
       const res = await computeExpression(editedLatex, {
-        action: 'auto',
+        action: act,
         angleMode,
         parameters: {},
         includeSteps: true,
@@ -232,7 +298,7 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
   const handleSampleClick = async (sample: SampleCard) => {
     try {
       const blob = await createSampleMathImageBlob(sample.drawText);
-      await processBlob(blob, `${sample.id}.png`);
+      await processNewImage(blob, `${sample.id}.png`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create sample image');
     }
@@ -242,8 +308,55 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
     setSavedVisionKey(visionKeyDraft);
     setVisionSettingsOpen(false);
     if (lastBlob) {
-      void processBlob(lastBlob.blob, lastBlob.name);
+      void (async () => {
+        const target = cropRect ? await cropImageBlob(lastBlob.blob, cropRect) : lastBlob.blob;
+        await runScanOnBlob(target, lastBlob.name);
+      })();
     }
+  };
+
+  const handleScanCrop = async () => {
+    if (!lastBlob || !cropRect) return;
+    const cropped = await cropImageBlob(lastBlob.blob, cropRect);
+    await runScanOnBlob(cropped, lastBlob.name);
+  };
+
+  // Interactive drag-to-crop pointer handlers over the image preview
+  const handleCropPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    const box = cropStageRef.current?.getBoundingClientRect();
+    if (!box || box.width < 10 || box.height < 10) return;
+    const x = Math.max(0, Math.min(1, (e.clientX - box.left) / box.width));
+    const y = Math.max(0, Math.min(1, (e.clientY - box.top) / box.height));
+    cropDragRef.current = { startX: x, startY: y };
+    setCropRect({ x, y, w: 0, h: 0 });
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleCropPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!cropDragRef.current) return;
+    const box = cropStageRef.current?.getBoundingClientRect();
+    if (!box) return;
+    const cx = Math.max(0, Math.min(1, (e.clientX - box.left) / box.width));
+    const cy = Math.max(0, Math.min(1, (e.clientY - box.top) / box.height));
+    const { startX, startY } = cropDragRef.current;
+    setCropRect({
+      x: Math.min(startX, cx),
+      y: Math.min(startY, cy),
+      w: Math.abs(cx - startX),
+      h: Math.abs(cy - startY),
+    });
+  };
+
+  const handleCropPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!cropDragRef.current) return;
+    cropDragRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    setCropRect((r) => (r && r.w > 0.04 && r.h > 0.04 ? r : null));
   };
 
   if (!open) return null;
@@ -258,7 +371,7 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
             <Camera size={18} />
             <h2>Photo Math Scanner</h2>
             <span className="steps-engine-tag">
-              {hasVisionKey ? 'AI Vision OCR + SymPy' : 'Math OCR + SymPy Steps'}
+              {hasVisionKey ? 'AI Vision + SymPy' : '2D Math OCR + SymPy'}
             </span>
           </div>
           <div className="photo-modal-header-actions">
@@ -266,7 +379,7 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
               type="button"
               className={`secondary-btn secondary-btn--sm ${visionSettingsOpen || hasVisionKey ? 'is-active-vision' : ''}`}
               onClick={() => setVisionSettingsOpen((v) => !v)}
-              title="Enable Photomath-grade 2D AI Vision OCR (integrals, fractions, handwriting)"
+              title="Enable Photomath-grade AI Vision (reads written instructions, integrals, exponents & handwriting)"
             >
               <Settings2 size={13} />
               <span>{hasVisionKey ? 'AI Vision On' : 'AI Vision Boost'}</span>
@@ -280,14 +393,15 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
         {visionSettingsOpen && (
           <div className="vision-settings-bar">
             <div className="vision-settings-text">
-              <strong>AI Vision Boost (Recommended for integrals, fractions &amp; handwriting):</strong>{' '}
-              Paste a free Gemini API key (stored only in your browser) for 99% Photomath-grade 2D LaTeX recognition.
+              <strong>AI Vision Boost (Best for screenshots with instructions, integrals &amp; handwriting):</strong>{' '}
+              Paste a free <strong>Gemini</strong> (<code>AIza…</code>), <strong>Groq</strong> (<code>gsk_…</code>), or{' '}
+              <strong>OpenAI</strong> (<code>sk-…</code>) key — stored only in your browser.
             </div>
             <div className="vision-settings-form">
               <input
                 type="password"
                 className="vision-key-input"
-                placeholder="AIza... (optional Gemini API key)"
+                placeholder="AIza… / gsk_… / sk-…"
                 value={visionKeyDraft}
                 onChange={(e) => setVisionKeyDraft(e.target.value)}
               />
@@ -299,17 +413,26 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
         )}
 
         <div className="photo-modal-body">
-          {/* Upload / Camera / Paste Zone */}
+          {/* Upload / Camera / Interactive Drag-to-Crop Stage */}
           <div className="photo-left-col">
+            <input
+              ref={fileInputRef}
+              id="photo-upload-input"
+              type="file"
+              accept="image/*"
+              hidden
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void processNewImage(file, file.name);
+                e.target.value = '';
+              }}
+            />
+
             {cameraActive ? (
               <div className="camera-stage">
                 <video ref={videoRef} className="camera-video" playsInline muted />
                 <div className="camera-actions">
-                  <button
-                    type="button"
-                    className="primary-btn"
-                    onClick={captureFromCamera}
-                  >
+                  <button type="button" className="primary-btn" onClick={captureFromCamera}>
                     <Camera size={15} />
                     <span>Capture &amp; Solve</span>
                   </button>
@@ -318,52 +441,94 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
                   </button>
                 </div>
               </div>
+            ) : previewUrl ? (
+              <div className="photo-crop-card">
+                <div
+                  ref={cropStageRef}
+                  className="photo-crop-stage"
+                  onPointerDown={handleCropPointerDown}
+                  onPointerMove={handleCropPointerMove}
+                  onPointerUp={handleCropPointerUp}
+                  title="Drag a box over the exact equation to crop and re-scan"
+                >
+                  <img
+                    src={previewUrl}
+                    alt="Uploaded math problem"
+                    className="photo-preview-img"
+                    draggable={false}
+                  />
+                  {cropRect && cropRect.w > 0.01 && cropRect.h > 0.01 && (
+                    <div
+                      className="crop-selection-box"
+                      style={{
+                        left: `${cropRect.x * 100}%`,
+                        top: `${cropRect.y * 100}%`,
+                        width: `${cropRect.w * 100}%`,
+                        height: `${cropRect.h * 100}%`,
+                      }}
+                    />
+                  )}
+                </div>
+
+                <div className="crop-toolbar">
+                  <span className="crop-hint">
+                    <Crop size={12} /> Drag over the image to crop a single problem
+                  </span>
+                  <div className="crop-toolbar-btns">
+                    {cropRect && (
+                      <>
+                        <button
+                          type="button"
+                          className="primary-btn primary-btn--sm"
+                          onClick={() => void handleScanCrop()}
+                          disabled={scanning}
+                        >
+                          <Crop size={12} />
+                          <span>Scan Selection</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary-btn secondary-btn--sm"
+                          onClick={() => {
+                            setCropRect(null);
+                            if (lastBlob) void runScanOnBlob(lastBlob.blob, lastBlob.name);
+                          }}
+                          title="Reset crop to full image"
+                        >
+                          <RotateCcw size={12} />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
             ) : (
               <div
-                className={`photo-dropzone ${dragging ? 'is-dragging' : ''} ${previewUrl ? 'has-preview' : ''}`}
+                className={`photo-dropzone ${draggingFile ? 'is-dragging' : ''}`}
                 onDragOver={(e) => {
                   e.preventDefault();
-                  setDragging(true);
+                  setDraggingFile(true);
                 }}
-                onDragLeave={() => setDragging(false)}
+                onDragLeave={() => setDraggingFile(false)}
                 onDrop={(e) => {
                   e.preventDefault();
-                  setDragging(false);
+                  setDraggingFile(false);
                   const file = e.dataTransfer.files?.[0];
-                  if (file) void processBlob(file, file.name);
+                  if (file) void processNewImage(file, file.name);
                 }}
                 onClick={() => fileInputRef.current?.click()}
               >
-                <input
-                  ref={fileInputRef}
-                  id="photo-upload-input"
-                  type="file"
-                  accept="image/*"
-                  hidden
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) void processBlob(file, file.name);
-                    e.target.value = '';
-                  }}
-                />
-                {previewUrl ? (
-                  <div className="photo-preview-wrap">
-                    <img src={previewUrl} alt="Uploaded math problem" className="photo-preview-img" />
-                    <span className="photo-replace-hint">Click or drop another image to replace</span>
+                <div className="photo-dropzone-empty">
+                  <div className="photo-dropzone-icon">
+                    <ImagePlus size={28} />
                   </div>
-                ) : (
-                  <div className="photo-dropzone-empty">
-                    <div className="photo-dropzone-icon">
-                      <ImagePlus size={28} />
-                    </div>
-                    <p className="photo-dropzone-headline">
-                      Drop an equation photo, click to browse, or press <kbd>Ctrl+V</kbd>
-                    </p>
-                    <p className="photo-dropzone-sub">
-                      Supports printed &amp; handwritten equations, radicals, fractions, and integrals (PNG, JPG, WebP)
-                    </p>
-                  </div>
-                )}
+                  <p className="photo-dropzone-headline">
+                    Drop a homework screenshot, click to browse, or press <kbd>Ctrl+V</kbd>
+                  </p>
+                  <p className="photo-dropzone-sub">
+                    Reads written instructions (&ldquo;Find the derivative&rdquo;, &ldquo;Evaluate the integral&rdquo;) and 2D math formulas
+                  </p>
+                </div>
               </div>
             )}
 
@@ -374,7 +539,7 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
                 onClick={() => fileInputRef.current?.click()}
               >
                 <Upload size={14} />
-                <span>Upload Image</span>
+                <span>{previewUrl ? 'Replace Image' : 'Upload Image'}</span>
               </button>
               <button type="button" className="secondary-btn" onClick={startCamera}>
                 <Camera size={14} />
@@ -401,7 +566,7 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
             </div>
           </div>
 
-          {/* Recognition Result + Editable MathLive + Quick Fix Bar + Instant Step-by-Step Solution */}
+          {/* Recognition Result + Instruction Badge + Editable MathLive + Step-by-Step Solution */}
           <div className="photo-right-col">
             {scanning ? (
               <div className="photo-status-box">
@@ -427,6 +592,16 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
                   )}
                 </div>
 
+                {(ocrResult?.detectedInstruction || ocrResult?.problemSummary) && (
+                  <div className="detected-instruction-pill">
+                    <Sparkles size={12} />
+                    <span>
+                      <strong>Task:</strong>{' '}
+                      {ocrResult.detectedInstruction || ocrResult.problemSummary}
+                    </span>
+                  </div>
+                )}
+
                 <div className="photo-editable-row">
                   <div className="photo-editable-field">
                     <MathInput
@@ -440,6 +615,22 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
                       ariaLabel="Edit recognized math expression"
                     />
                   </div>
+                  <select
+                    className="photo-action-select"
+                    aria-label="Math operation"
+                    value={selectedAction}
+                    onChange={(e) => {
+                      const nextAct = e.target.value as ComputeAction;
+                      setSelectedAction(nextAct);
+                      void handleResolveEdited(nextAct);
+                    }}
+                  >
+                    {ACTION_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
                   <button
                     type="button"
                     className="secondary-btn"
@@ -448,13 +639,13 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
                     title="Re-solve edited expression"
                   >
                     <RefreshCw size={14} className={solving ? 'spin-icon' : ''} />
-                    <span>Re-solve</span>
+                    <span>Solve</span>
                   </button>
                 </div>
 
                 {/* One-tap quick symbol fix chips */}
                 <div className="photo-quick-fix-bar">
-                  <span className="photo-quick-fix-label">Quick insert:</span>
+                  <span className="photo-quick-fix-label">Insert:</span>
                   {QUICK_FIX_KEYS.map((k) => (
                     <button
                       key={k.label}
@@ -501,6 +692,11 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
                       <div className="steps-math-scroll">
                         <MathDisplay latex={solution.exactLatex} displayMode />
                       </div>
+                      {solution.decimalLatex && solution.decimalLatex !== solution.exactLatex && (
+                        <div className="photo-decimal-sub">
+                          ≈ <code>{solution.decimalLatex}</code>
+                        </div>
+                      )}
                     </div>
 
                     <div className="steps-list">
@@ -527,9 +723,8 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
                 ) : (
                   <div className="photo-error-box">
                     <p>
-                      Could not solve automatically: {solution.error}. Edit the formula above (or tap{' '}
-                      <strong>AI Vision Boost</strong> for handwritten/2D integrals) and click{' '}
-                      <strong>Re-solve</strong>.
+                      Could not solve automatically: {solution.error}. Drag a tighter crop box over the equation, edit
+                      the formula above, or tap <strong>AI Vision Boost</strong> for handwritten/instruction screenshots.
                     </p>
                   </div>
                 )}
@@ -539,10 +734,11 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
             {!editedLatex && !scanning && !error && (
               <div className="photo-placeholder-right">
                 <Sparkles size={26} />
-                <h3>Instant Photomath-Style Recognition</h3>
+                <h3>Photomath-Style Screenshot &amp; Instruction Solver</h3>
                 <p>
-                  Upload a screenshot, snap a photo, paste with <kbd>Ctrl+V</kbd>, or click a sample photo on the left.
-                  For handwritten notes, integrals, or nested fractions, tap <strong>AI Vision Boost</strong> in the header.
+                  Paste a homework screenshot with <kbd>Ctrl+V</kbd>, drag-and-drop an image, or use your camera.
+                  Drag a crop box to isolate any single problem — or click <strong>AI Vision Boost</strong> to read
+                  complex instructions, floating exponents, and handwriting with 99% accuracy.
                 </p>
               </div>
             )}

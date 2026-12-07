@@ -107,7 +107,7 @@ def normalize_latex(latex: str) -> str:
         "sinh", "cosh", "tanh", "asinh", "acosh", "atanh",
         "ln", "log", "exp", "det", "lim", "gcd", "lcm", "abs",
         "floor", "ceil", "mod", "rref", "eigen", "inv", "transpose",
-        "nCr", "nPr", "Re", "Im",
+        "nCr", "nPr", "Re", "Im", "mean", "median", "std", "var",
     ]
     for op in known_ops:
         s = re.sub(rf"\\operatorname\{{{op}\}}", rf"\\{op}", s)
@@ -299,6 +299,16 @@ def _latex_to_sympy_fallback(s: str, extra_locals: Optional[Dict[str, Any]] = No
         "Re": sp.re,
         "Im": sp.im,
         "mod": sp.Mod,
+        "mean": lambda *xs: sp.Add(*xs) / sp.Integer(len(xs)),
+        "median": lambda *xs: (
+            sorted(xs)[len(xs) // 2]
+            if len(xs) % 2 == 1
+            else (sorted(xs)[len(xs) // 2 - 1] + sorted(xs)[len(xs) // 2]) / sp.Integer(2)
+        ),
+        "var": lambda *xs: sp.Add(*[(x - sp.Add(*xs) / sp.Integer(len(xs))) ** 2 for x in xs]) / sp.Integer(len(xs)),
+        "std": lambda *xs: sp.sqrt(
+            sp.Add(*[(x - sp.Add(*xs) / sp.Integer(len(xs))) ** 2 for x in xs]) / sp.Integer(len(xs))
+        ),
     }
     if extra_locals:
         local_dict.update(extra_locals)
@@ -341,6 +351,10 @@ def parse_latex_expr(
             "\\Im",
             "\\log_",
             "\\infty",
+            "\\mean",
+            "\\median",
+            "\\std",
+            "\\var",
         ]
     )
 

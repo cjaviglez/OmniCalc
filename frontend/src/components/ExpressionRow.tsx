@@ -4,13 +4,17 @@ import {
   Copy,
   Eye,
   EyeOff,
+  LineChart,
   ListOrdered,
   Palette,
+  Plus,
   Sliders,
+  Table2,
   Trash2,
 } from 'lucide-react';
 import type {
   ComputeAction,
+  EvalContext,
   ExpressionItem,
   LineStyle,
   SliderConfig,
@@ -26,6 +30,9 @@ interface ExpressionRowProps {
   isFocused: boolean;
   missingParams: string[];
   isGraphable: boolean;
+  evalExplicit?: (x: number, ctx: EvalContext) => number;
+  evalCtx?: EvalContext;
+  showGraphJump?: boolean;
   onFocus: (id: string, handle: MathInputHandle) => void;
   onChangeLatex: (id: string, latex: string) => void;
   onUpdate: (id: string, patch: Partial<ExpressionItem>) => void;
@@ -33,6 +40,7 @@ interface ExpressionRowProps {
   onSliderValue: (id: string, value: number) => void;
   onRunAction: (id: string, action: ComputeAction) => void;
   onOpenSteps: (id: string) => void;
+  onOpenInGraph?: (id: string) => void;
   onAddSlider: (varName: string) => void;
   onDuplicate: (id: string) => void;
   onDelete: (id: string) => void;
@@ -54,12 +62,17 @@ const ACTION_LABELS: Record<string, string> = {
   eigenvals: 'Eigen',
 };
 
+const DEFAULT_TABLE_XS = [-2, -1, 0, 1, 2];
+
 export const ExpressionRow: React.FC<ExpressionRowProps> = ({
   index,
   item,
   isFocused,
   missingParams,
   isGraphable,
+  evalExplicit,
+  evalCtx,
+  showGraphJump = false,
   onFocus,
   onChangeLatex,
   onUpdate,
@@ -67,6 +80,7 @@ export const ExpressionRow: React.FC<ExpressionRowProps> = ({
   onSliderValue,
   onRunAction,
   onOpenSteps,
+  onOpenInGraph,
   onAddSlider,
   onDuplicate,
   onDelete,
@@ -81,6 +95,16 @@ export const ExpressionRow: React.FC<ExpressionRowProps> = ({
     item.showDecimal && res?.decimalLatex ? res.decimalLatex : res?.exactLatex ?? '';
 
   const chipActions = (res?.actions ?? []).filter((a) => a in ACTION_LABELS).slice(0, 5);
+  const canTable = Boolean(evalExplicit && evalCtx && isGraphable && !item.sliderVar);
+  const tableXs = item.tableXs ?? DEFAULT_TABLE_XS;
+
+  const toggleTable = () => {
+    if (!item.showTable) {
+      onUpdate(item.id, { showTable: true, tableXs: item.tableXs ?? DEFAULT_TABLE_XS });
+    } else {
+      onUpdate(item.id, { showTable: false });
+    }
+  };
 
   return (
     <div
@@ -134,6 +158,19 @@ export const ExpressionRow: React.FC<ExpressionRowProps> = ({
           </div>
 
           <div className="expr-row-tools">
+            {canTable && (
+              <button
+                type="button"
+                className={`icon-mini-btn ${item.showTable ? 'is-active' : ''}`}
+                title="Table of Values (x | f(x))"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleTable();
+                }}
+              >
+                <Table2 size={13} />
+              </button>
+            )}
             {isGraphable && (
               <button
                 type="button"
@@ -212,6 +249,70 @@ export const ExpressionRow: React.FC<ExpressionRowProps> = ({
           </div>
         )}
 
+        {/* Desmos-style Table of Values (x | f(x)) */}
+        {item.showTable && canTable && evalExplicit && evalCtx && (
+          <div className="values-table-wrap" onClick={(e) => e.stopPropagation()}>
+            <table className="values-table">
+              <thead>
+                <tr>
+                  <th>x</th>
+                  <th>f(x)</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {tableXs.map((xVal, rIdx) => {
+                  const yVal = evalExplicit(xVal, evalCtx);
+                  const yText = Number.isFinite(yVal) ? Number(yVal.toFixed(4)).toString() : 'undef';
+                  return (
+                    <tr key={rIdx}>
+                      <td>
+                        <input
+                          type="number"
+                          step="any"
+                          value={xVal}
+                          onChange={(e) => {
+                            const next = parseFloat(e.target.value);
+                            if (!Number.isFinite(next)) return;
+                            const arr = [...tableXs];
+                            arr[rIdx] = next;
+                            onUpdate(item.id, { tableXs: arr });
+                          }}
+                        />
+                      </td>
+                      <td className="values-table-y">{yText}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="icon-mini-btn"
+                          title="Remove row"
+                          onClick={() => {
+                            const arr = tableXs.filter((_, i) => i !== rIdx);
+                            onUpdate(item.id, { tableXs: arr });
+                          }}
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <button
+              type="button"
+              className="values-table-add"
+              onClick={() => {
+                const nextX = tableXs.length > 0 ? tableXs[tableXs.length - 1] + 1 : 0;
+                onUpdate(item.id, { tableXs: [...tableXs, nextX] });
+              }}
+            >
+              <Plus size={11} />
+              <span>Add x value</span>
+            </button>
+          </div>
+        )}
+
         {/* Desmos-style slider control if this row defines a parameter */}
         {item.slider && item.sliderVar && item.sliderValue !== undefined && (
           <SliderControl
@@ -277,7 +378,7 @@ export const ExpressionRow: React.FC<ExpressionRowProps> = ({
             ) : null}
 
             {/* Action Chips Row */}
-            {(chipActions.length > 0 || (res?.steps && res.steps.length > 0)) && (
+            {(chipActions.length > 0 || (res?.steps && res.steps.length > 0) || (showGraphJump && isGraphable)) && (
               <div className="action-chips-row">
                 {res?.steps && res.steps.length > 0 && (
                   <button
@@ -287,6 +388,16 @@ export const ExpressionRow: React.FC<ExpressionRowProps> = ({
                   >
                     <ListOrdered size={12} />
                     <span>Show Steps ({res.steps.length})</span>
+                  </button>
+                )}
+                {showGraphJump && isGraphable && onOpenInGraph && (
+                  <button
+                    type="button"
+                    className="action-chip"
+                    onClick={() => onOpenInGraph(item.id)}
+                  >
+                    <LineChart size={12} />
+                    <span>Graph</span>
                   </button>
                 )}
                 {chipActions.map((act) => (

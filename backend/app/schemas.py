@@ -70,6 +70,9 @@ class OcrResponse(BaseModel):
     ok: bool = True
     recognizedLatex: str = ""
     rawText: Optional[str] = None
+    detectedInstruction: Optional[str] = None
+    detectedAction: str = "auto"
+    problemSummary: Optional[str] = None
     ocrEngine: str = "rapid_latex_ocr"
     elapsedMs: int = 0
     solution: Optional[ComputeResponse] = None

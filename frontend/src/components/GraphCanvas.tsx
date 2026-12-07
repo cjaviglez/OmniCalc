@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Home, Maximize2, Minus, Plus, Wrench } from 'lucide-react';
+import { Download, Home, Maximize2, Minus, Plus, Wrench } from 'lucide-react';
 import type {
   CompiledExpression,
   EvalContext,
@@ -289,6 +289,15 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
     });
   };
 
+  const handleExportPng = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const link = document.createElement('a');
+    link.download = 'omnicalc-graph.png';
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+  };
+
   return (
     <div ref={containerRef} className="graph-stage">
       <canvas
@@ -354,6 +363,15 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
           onClick={handleFitSquare}
         >
           <Maximize2 size={15} />
+        </button>
+        <button
+          type="button"
+          id="graph-export-png-btn"
+          className="graph-ctrl-btn"
+          title="Export Graph as PNG"
+          onClick={handleExportPng}
+        >
+          <Download size={15} />
         </button>
       </div>
 

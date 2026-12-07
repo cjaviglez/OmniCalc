@@ -2,6 +2,7 @@ import type { AngleMode, ComputeAction, ComputeResult, OcrResult } from '../type
 import { evaluateLocally } from './clientMath';
 import { cleanBrowserOcrMath, preprocessImageForBrowserOcr } from './ocrPreprocess';
 import {
+  detectInstructionFromText,
   recognizeMathWithNeuralBrowser,
   type NeuralOcrProgress,
 } from './neuralMathOcr';
@@ -158,12 +159,12 @@ async function runBrowserOcrFallback(
 ): Promise<OcrResult> {
   const t0 = performance.now();
 
-  // 1. Primary browser engine: 2D Neural Vision Transformer (Xenova/texify2) — handles integrals, bounds, exponents, radicals, fractions!
+  // 1. Primary browser engine: 2D Neural Vision Transformer (Xenova/texify2 q8)
   try {
     onProgress?.('Loading 2D Neural Math OCR (cached in browser after first use)…');
     const neural = await recognizeMathWithNeuralBrowser(file, (p: NeuralOcrProgress) => {
       if (p.status === 'recognizing') {
-        onProgress?.('Reading 2D math formula with Neural Vision…');
+        onProgress?.('Reading 2D math & instructions with Neural Vision…');
       } else if (typeof p.progress === 'number') {
         onProgress?.(`Downloading 2D Math Model (one-time cache): ${p.progress}%`);
       }
@@ -172,7 +173,7 @@ async function runBrowserOcrFallback(
     if (neural.latex) {
       onProgress?.('Solving step-by-step with SymPy CAS…');
       const solution = await computeExpression(neural.latex, {
-        action: 'auto',
+        action: neural.action,
         angleMode,
         parameters: {},
         includeSteps: true,
@@ -182,22 +183,30 @@ async function runBrowserOcrFallback(
         ok: true,
         recognizedLatex: neural.latex,
         rawText: neural.rawText,
+        detectedInstruction: neural.instruction,
+        detectedAction: neural.action,
         ocrEngine: 'texify2-neural (browser)',
         elapsedMs: neural.elapsedMs,
         solution,
       };
     }
   } catch {
-    // Fall through gracefully to lightweight Tesseract.js if browser lacks WebAssembly/cache space
+    // Fall through gracefully to lightweight Tesseract.js if browser WASM runs out of memory
   }
 
-  // 2. Lightweight fallback: Preprocessed Tesseract.js for simple inline equations
+  // 2. Lightweight fallback: Preprocessed Tesseract.js + instruction detector
   try {
     onProgress?.('Running lightweight browser OCR…');
     const preprocessed = await preprocessImageForBrowserOcr(file);
     const Tesseract = await import('tesseract.js');
     const result = await Tesseract.recognize(preprocessed, 'eng');
-    const recognized = cleanBrowserOcrMath(result.data.text || '');
+    const rawText = result.data.text || '';
+    const recognized = cleanBrowserOcrMath(rawText);
+    const detected = detectInstructionFromText(rawText);
+    const effectiveAction: ComputeAction =
+      recognized.startsWith('\\int') || recognized.startsWith('\\lim') || recognized.startsWith('\\frac{d')
+        ? 'auto'
+        : detected.action;
     const elapsedMs = Math.round(performance.now() - t0);
 
     if (!recognized) {
@@ -206,12 +215,12 @@ async function runBrowserOcrFallback(
         recognizedLatex: '',
         ocrEngine: 'tesseract.js',
         elapsedMs,
-        error: 'No math expression could be detected in the image. Try cropping closer to the equation.',
+        error: 'No math expression could be detected. Try dragging a tighter crop box around the equation or enabling AI Vision Boost.',
       };
     }
 
     const solution = await computeExpression(recognized, {
-      action: 'auto',
+      action: effectiveAction,
       angleMode,
       parameters: {},
       includeSteps: true,
@@ -221,7 +230,9 @@ async function runBrowserOcrFallback(
     return {
       ok: true,
       recognizedLatex: recognized,
-      rawText: result.data.text,
+      rawText,
+      detectedInstruction: detected.instruction,
+      detectedAction: effectiveAction,
       ocrEngine: 'tesseract.js (browser)',
       elapsedMs,
       solution,
@@ -244,7 +255,7 @@ export async function scanMathPhoto(
   onProgress?: (msg: string) => void
 ): Promise<OcrResult> {
   try {
-    onProgress?.('Scanning math photo…');
+    onProgress?.('Scanning screenshot & reading instructions…');
     const form = new FormData();
     form.append('file', file, filename);
     form.append('angleMode', angleMode);
@@ -252,7 +263,7 @@ export async function scanMathPhoto(
     const headers: Record<string, string> = {};
     const savedVisionKey = getSavedVisionKey();
     if (savedVisionKey) {
-      headers['x-gemini-api-key'] = savedVisionKey;
+      headers['x-vision-api-key'] = savedVisionKey;
     }
 
     const res = await fetch('/api/ocr', {
@@ -264,7 +275,6 @@ export async function scanMathPhoto(
     if (res.ok) {
       return (await res.json()) as OcrResult;
     }
-    // On Vercel serverless without GEMINI_API_KEY, /api/ocr returns 501 -> use 2D Neural Browser OCR!
     return await runBrowserOcrFallback(file, angleMode, onProgress);
   } catch {
     return await runBrowserOcrFallback(file, angleMode, onProgress);

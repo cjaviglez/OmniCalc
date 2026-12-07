@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cleanBrowserOcrMath } from '../ocrPreprocess';
-import { extractLatexFromTexify } from '../neuralMathOcr';
+import { detectInstructionFromText, extractLatexFromTexify } from '../neuralMathOcr';
 
 describe('cleanBrowserOcrMath', () => {
   it('repairs radical V-hook and superscript-* misreads like 0V64 - x * into \\sqrt{64 - x^2}', () => {
@@ -33,5 +33,14 @@ describe('extractLatexFromTexify', () => {
     expect(extractLatexFromTexify('$\\int_{2}^{8} \\ln x \\mathrm{d}x$')).toBe(
       '\\int_{2}^{8} \\ln x \\,dx'
     );
+  });
+
+  it('detects written math instructions and maps them to SymPy actions', () => {
+    expect(detectInstructionFromText('Find the derivative of f(x) = x^2 sin(x)').action).toBe(
+      'differentiate'
+    );
+    expect(detectInstructionFromText('Factor completely: x^3 - 8').action).toBe('factor');
+    expect(detectInstructionFromText('Find the eigenvalues of A').action).toBe('eigenvals');
+    expect(detectInstructionFromText('Evaluate the following integral.').action).toBe('auto');
   });
 });

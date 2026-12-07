@@ -243,6 +243,17 @@ def test_definite_integral_ln_clean_format():
     assert abs(data["numericValue"] - 9.249237972) < 1e-5
 
 
+def test_improper_integral_and_statistics():
+    r_imp = client.post("/api/steps", json={"latex": r"\int_{0}^{\infty} e^{-x}\,dx"})
+    assert r_imp.json()["ok"] is True
+    assert r_imp.json()["exactLatex"] == "1"
+
+    r_mean = client.post("/api/compute", json={"latex": r"\operatorname{mean}(2, 4, 6, 8)"})
+    assert r_mean.json()["ok"] is True
+    assert r_mean.json()["exactLatex"] == "5"
+
+
+
 
 
 

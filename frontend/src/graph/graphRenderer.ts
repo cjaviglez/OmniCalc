@@ -398,6 +398,26 @@ function drawExplicitCurve(
   }
   ctx.stroke();
   ctx.restore();
+
+  if (curve.tableXs && curve.tableXs.length > 0) {
+    ctx.save();
+    for (const tx of curve.tableXs) {
+      if (!Number.isFinite(tx)) continue;
+      const ty = fn(tx, evalCtx);
+      if (!Number.isFinite(ty)) continue;
+      const px = worldToScreenX(tx, vp, width);
+      const py = worldToScreenY(ty, vp, height);
+      if (px < -12 || px > width + 12 || py < -12 || py > height + 12) continue;
+      ctx.beginPath();
+      ctx.arc(px, py, 5, 0, Math.PI * 2);
+      ctx.fillStyle = curve.color;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = opts.theme === 'dark' ? '#111318' : '#ffffff';
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 }
 
 function drawImplicitOrInequality(

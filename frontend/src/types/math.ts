@@ -58,6 +58,9 @@ export interface OcrResult {
   ok: boolean;
   recognizedLatex: string;
   rawText?: string | null;
+  detectedInstruction?: string | null;
+  detectedAction?: ComputeAction | string;
+  problemSummary?: string | null;
   ocrEngine: string;
   elapsedMs: number;
   solution?: ComputeResult | null;
@@ -87,6 +90,8 @@ export interface ExpressionItem {
   result?: ComputeResult | null;
   loading?: boolean;
   activeAction?: ComputeAction;
+  showTable?: boolean;
+  tableXs?: number[];
 }
 
 export interface GraphViewport {
@@ -160,6 +165,7 @@ export interface CompiledExpression {
     lower: (ctx: EvalContext) => number;
     upper: (ctx: EvalContext) => number;
   };
+  tableXs?: number[];
   localNumericValue?: number;
   localLatex?: string;
 }

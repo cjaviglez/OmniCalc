@@ -5,6 +5,7 @@ import {
   Camera,
   ChevronDown,
   Columns2,
+  HelpCircle,
   Keyboard,
   LineChart,
   LogOut,
@@ -27,6 +28,7 @@ interface HeaderBarProps {
   onToggleTheme: () => void;
   onToggleKeypad: () => void;
   onOpenPhotoModal: () => void;
+  onOpenShortcuts: () => void;
   onSelectExample: (preset: ExamplePreset) => void;
 }
 
@@ -43,6 +45,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onToggleTheme,
   onToggleKeypad,
   onOpenPhotoModal,
+  onOpenShortcuts,
   onSelectExample,
 }) => {
   const [examplesOpen, setExamplesOpen] = useState(false);
@@ -108,28 +111,20 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           id="open-photo-scanner-btn"
           className="topbar-photo-btn"
           onClick={onOpenPhotoModal}
-          title="Scan math from a picture, screenshot, or camera"
+          title="Scan math problem & instructions from a screenshot, photo, or camera"
         >
           <Camera size={14} />
           <span>Scan Photo</span>
         </button>
       </div>
 
-      {/* Center workspace layout switch */}
+      {/* Prominent Calculator ↔ Desmos Graph ↔ Split Studio Toggle */}
       <nav className="mode-switcher" aria-label="Workspace view">
-        <button
-          type="button"
-          id="mode-split-btn"
-          className={`mode-btn ${mode === 'split' ? 'is-active' : ''}`}
-          onClick={() => onModeChange('split')}
-        >
-          <Columns2 size={14} />
-          <span>Studio</span>
-        </button>
         <button
           type="button"
           id="mode-calc-btn"
           className={`mode-btn ${mode === 'calculator' ? 'is-active' : ''}`}
+          title="Standalone Calculator & Step-by-Step Solver (Alt+1)"
           onClick={() => onModeChange('calculator')}
         >
           <Calculator size={14} />
@@ -139,10 +134,21 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           type="button"
           id="mode-graph-btn"
           className={`mode-btn ${mode === 'graph' ? 'is-active' : ''}`}
+          title="Desmos-Style Interactive Grapher (Alt+2)"
           onClick={() => onModeChange('graph')}
         >
           <LineChart size={14} />
-          <span>Graph</span>
+          <span>Desmos Graph</span>
+        </button>
+        <button
+          type="button"
+          id="mode-split-btn"
+          className={`mode-btn ${mode === 'split' ? 'is-active' : ''}`}
+          title="Split Studio: Calculator + Graph side-by-side (Alt+3)"
+          onClick={() => onModeChange('split')}
+        >
+          <Columns2 size={14} />
+          <span>Studio</span>
         </button>
       </nav>
 
@@ -173,13 +179,23 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           className={`engine-status-pill ${backendOnline ? 'is-online' : 'is-local'}`}
           title={
             backendOnline
-              ? 'Python SymPy CAS + Vision OCR Connected'
-              : 'Running in pure Browser Engine mode'
+              ? 'Python SymPy CAS Connected'
+              : 'Running in Browser Engine mode'
           }
         >
           <span className="status-dot" />
           <span>{backendOnline ? 'SymPy CAS' : 'Browser Engine'}</span>
         </span>
+
+        <button
+          type="button"
+          id="shortcuts-help-btn"
+          className="icon-btn"
+          title="Keyboard Shortcuts & Graphing Guide"
+          onClick={onOpenShortcuts}
+        >
+          <HelpCircle size={16} />
+        </button>
 
         <button
           type="button"

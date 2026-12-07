@@ -288,7 +288,7 @@ def solve_request(req: ComputeRequest) -> ComputeResponse:
                 ok=True,
                 kind="derivative",
                 inputLatex=req.latex,
-                exactLatex=sp.latex(result),
+                exactLatex=_tex(result),
                 decimalLatex=dec,
                 numericValue=num,
                 actions=["simplify", "factor", "expand", "integrate"],
@@ -315,7 +315,7 @@ def solve_request(req: ComputeRequest) -> ComputeResponse:
                 ok=True,
                 kind="limit",
                 inputLatex=req.latex,
-                exactLatex=sp.latex(res),
+                exactLatex=_tex(res),
                 decimalLatex=dec,
                 numericValue=num,
                 actions=["evaluate"],
@@ -338,19 +338,19 @@ def solve_request(req: ComputeRequest) -> ComputeResponse:
                     SolutionStep(
                         title=f"Set up the {kind}",
                         rule=kind.capitalize(),
-                        latex=sp.latex(sym_obj),
+                        latex=_tex(sym_obj),
                     ),
                     SolutionStep(
                         title="Evaluate closed form",
                         rule="Symbolic Evaluation",
-                        latex=sp.latex(res),
+                        latex=_tex(res),
                     ),
                 ]
             return ComputeResponse(
                 ok=True,
                 kind=kind,
                 inputLatex=req.latex,
-                exactLatex=sp.latex(res),
+                exactLatex=_tex(res),
                 decimalLatex=dec,
                 numericValue=num,
                 actions=["simplify"],
@@ -366,16 +366,16 @@ def solve_request(req: ComputeRequest) -> ComputeResponse:
             y_fn = sp.Function("y")(x)
             sol = sp.dsolve(ode_eq, y_fn)
             exact_tex = (
-                ",\\quad ".join(sp.latex(s) for s in sol)
+                ",\\quad ".join(_tex(s) for s in sol)
                 if isinstance(sol, list)
-                else sp.latex(sol)
+                else _tex(sol)
             )
             if req.includeSteps:
                 steps = [
                     SolutionStep(
                         title="Identify the ordinary differential equation",
                         rule="ODE",
-                        latex=sp.latex(ode_eq),
+                        latex=_tex(ode_eq),
                     ),
                     SolutionStep(
                         title="Solve for the general solution y(x)",
