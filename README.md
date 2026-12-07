@@ -31,17 +31,17 @@
 
 - `frontend/` — Vite + React + TypeScript + Vanilla CSS (`MathLive`, `KaTeX`, `@cortex-js/compute-engine`, `tesseract.js`)
 - `backend/` — Python 3.12 + FastAPI + SymPy CAS + Step-by-Step Rule Engine + Dual-Engine Photo OCR
-- `api/index.py` & `vercel.json` — Vercel Python Serverless Function routing `/api/*` directly to the FastAPI SymPy backend alongside the static React frontend
+- `vercel.json` — Vercel Multi-Service configuration deploying `frontend/` (Vite) and `backend/` (FastAPI SymPy CAS via `app.main:app`) in one unified project
 
 ---
 
 ## Local Development
 
 ```bash
-# 1. Install backend dependencies
+# 1. Install backend dependencies (including optional local Vision OCR + pytest)
 cd backend
 python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install -r requirements-local-ocr.txt
 
 # 2. Install frontend dependencies
 cd ../frontend
