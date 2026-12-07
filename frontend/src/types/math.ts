@@ -1,6 +1,6 @@
 export type AngleMode = 'rad' | 'deg';
 export type LineStyle = 'solid' | 'dashed' | 'dotted';
-export type WorkspaceMode = 'split' | 'calculator' | 'graph';
+export type WorkspaceMode = 'calculator' | 'studio';
 export type KeypadTab = '123' | 'fx' | 'calc' | 'matrix' | 'abc';
 
 export type ComputeAction =

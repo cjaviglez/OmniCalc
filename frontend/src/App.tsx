@@ -102,7 +102,7 @@ function loadSavedWorkspace(): {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      return { expressions: createInitialExpressions(), theme: 'light', mode: 'split' };
+      return { expressions: createInitialExpressions(), theme: 'light', mode: 'studio' };
     }
     const parsed = JSON.parse(raw);
     const exprs: ExpressionItem[] =
@@ -116,13 +116,10 @@ function loadSavedWorkspace(): {
           }))
         : createInitialExpressions();
     const theme = parsed.theme === 'dark' ? 'dark' : 'light';
-    const mode: WorkspaceMode =
-      parsed.mode === 'calculator' || parsed.mode === 'graph' || parsed.mode === 'split'
-        ? parsed.mode
-        : 'split';
+    const mode: WorkspaceMode = parsed.mode === 'calculator' ? 'calculator' : 'studio';
     return { expressions: exprs, theme, mode };
   } catch {
-    return { expressions: createInitialExpressions(), theme: 'light', mode: 'split' };
+    return { expressions: createInitialExpressions(), theme: 'light', mode: 'studio' };
   }
 }
 
@@ -201,7 +198,7 @@ export function App() {
     };
   }, []);
 
-  // Global keyboard shortcuts: Alt+K (keypad), Alt+1/2/3 (Calculator / Desmos Graph / Studio)
+  // Global keyboard shortcuts: Alt+K (keypad), Alt+1/2 (Calculator / Studio)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!e.altKey) return;
@@ -214,10 +211,7 @@ export function App() {
         setMode('calculator');
       } else if (k === '2') {
         e.preventDefault();
-        setMode('graph');
-      } else if (k === '3') {
-        e.preventDefault();
-        setMode('split');
+        setMode('studio');
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -619,7 +613,7 @@ export function App() {
     );
   }
 
-  const showRail = mode !== 'graph' || graphRailOpen;
+  const showRail = mode === 'calculator' || graphRailOpen;
 
   return (
     <div className={`studio-shell studio-shell--${mode}`}>
@@ -636,7 +630,7 @@ export function App() {
         }}
         onModeChange={(nextMode) => {
           setMode(nextMode);
-          if (nextMode === 'graph') setGraphRailOpen(true);
+          if (nextMode === 'studio') setGraphRailOpen(true);
         }}
         onAngleModeChange={handleAngleModeChange}
         onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
@@ -647,7 +641,7 @@ export function App() {
       />
 
       <main className="studio-main">
-        {/* Left Expression & Calculator Tape Rail (also collapsible in Desmos Graph mode!) */}
+        {/* Left Expression & Calculator Tape Rail (collapsible in Studio mode!) */}
         {showRail && (
           <section className="expr-rail" aria-label="Expressions and calculator workspace">
             <div className="expr-rail-header">
@@ -693,7 +687,7 @@ export function App() {
                 >
                   <Trash2 size={14} />
                 </button>
-                {mode === 'graph' && (
+                {mode === 'studio' && (
                   <button
                     type="button"
                     className="rail-icon-pill"
@@ -749,7 +743,7 @@ export function App() {
                     onOpenSteps={(id) => setStepsExprId(id)}
                     onOpenInGraph={(id) => {
                       setFocusedId(id);
-                      setMode('graph');
+                      setMode('studio');
                       setGraphRailOpen(true);
                     }}
                     onAddSlider={handleAddSlider}
@@ -780,7 +774,7 @@ export function App() {
           </section>
         )}
 
-        {/* Photomath-style Step-by-Step Panel (inline side-by-side in Calculator mode, drawer in Studio/Graph) */}
+        {/* Step-by-Step Panel (inline side-by-side in Calculator mode, drawer in Studio) */}
         {activeStepsResult ? (
           <StepsPanel
             result={activeStepsResult}
@@ -792,7 +786,7 @@ export function App() {
             <h2>Calculator &amp; Step-by-Step Workspace</h2>
             <p>
               Enter any calculation, equation, derivative, integral, limit, or matrix on the left — exact results,
-              decimals, and Photomath-style step-by-step explanations appear right here.
+              decimals, and step-by-step explanations appear right here.
             </p>
             <button
               type="button"
@@ -805,10 +799,10 @@ export function App() {
           </aside>
         ) : null}
 
-        {/* Right Stage: Desmos-Style Interactive 2D Graphing Engine */}
-        {mode !== 'calculator' && (
+        {/* Right Stage: Interactive 2D Graphing Canvas */}
+        {mode === 'studio' && (
           <section className="graph-pane" aria-label="Interactive 2D graphing canvas">
-            {mode === 'graph' && !graphRailOpen && (
+            {!graphRailOpen && (
               <button
                 type="button"
                 className="graph-reopen-rail-btn"

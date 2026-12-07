@@ -16,7 +16,7 @@ const KEYBOARD_SHORTCUTS = [
   { keys: 'pi / inf / theta', desc: 'π, ∞, θ symbols' },
   { keys: '<=  >=  !=', desc: 'Inequalities (≤, ≥, ≠)' },
   { keys: 'Alt + K', desc: 'Show / Hide on-screen Math Keypad' },
-  { keys: 'Alt + 1 / 2 / 3', desc: 'Switch Calculator / Desmos Graph / Split Studio' },
+  { keys: 'Alt + 1 / 2', desc: 'Toggle Calculator / Studio' },
   { keys: 'Ctrl + V (in Scanner)', desc: 'Paste screenshot directly into Photo Math Scanner' },
 ];
 
@@ -59,7 +59,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose })
           </section>
 
           <section>
-            <span className="steps-section-label">Desmos-Style Graphing Syntax</span>
+            <span className="steps-section-label">Graphing Studio Syntax</span>
             <div className="shortcuts-table">
               {GRAPH_SYNTAX.map((row) => (
                 <div key={row.expr} className="shortcut-row">

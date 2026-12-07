@@ -4,7 +4,6 @@ import {
   Calculator,
   Camera,
   ChevronDown,
-  Columns2,
   HelpCircle,
   Keyboard,
   LineChart,
@@ -118,7 +117,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         </button>
       </div>
 
-      {/* Prominent Calculator ↔ Desmos Graph ↔ Split Studio Toggle */}
+      {/* Prominent Calculator ↔ Studio Toggle */}
       <nav className="mode-switcher" aria-label="Workspace view">
         <button
           type="button"
@@ -132,22 +131,12 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         </button>
         <button
           type="button"
-          id="mode-graph-btn"
-          className={`mode-btn ${mode === 'graph' ? 'is-active' : ''}`}
-          title="Desmos-Style Interactive Grapher (Alt+2)"
-          onClick={() => onModeChange('graph')}
+          id="mode-studio-btn"
+          className={`mode-btn ${mode === 'studio' ? 'is-active' : ''}`}
+          title="Interactive Graphing Studio (Alt+2)"
+          onClick={() => onModeChange('studio')}
         >
           <LineChart size={14} />
-          <span>Desmos Graph</span>
-        </button>
-        <button
-          type="button"
-          id="mode-split-btn"
-          className={`mode-btn ${mode === 'split' ? 'is-active' : ''}`}
-          title="Split Studio: Calculator + Graph side-by-side (Alt+3)"
-          onClick={() => onModeChange('split')}
-        >
-          <Columns2 size={14} />
           <span>Studio</span>
         </button>
       </nav>

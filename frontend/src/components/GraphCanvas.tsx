@@ -302,7 +302,7 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
     <div ref={containerRef} className="graph-stage">
       <canvas
         ref={canvasRef}
-        id="desmos-graph-canvas"
+        id="omni-graph-canvas"
         className="graph-canvas"
         style={{ width: size.width, height: size.height, cursor: hoveredPoiId ? 'pointer' : 'grab' }}
         onPointerDown={handlePointerDown}
