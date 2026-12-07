@@ -57,9 +57,23 @@ Open `http://localhost:5173` (Vite proxies `/api/*` to the FastAPI backend on po
 ## Tests
 
 ```bash
-# Backend SymPy CAS, Step-by-Step & Photo OCR tests
+# Backend SymPy CAS, Step-by-Step, Photo OCR & Security tests
 cd backend && PYTHONPATH=. .venv/bin/pytest -v
 
-# Frontend Math Compiler & Desmos POI tests
+# Frontend Math Compiler, OCR Preprocessor & Desmos POI tests
 cd frontend && npm test && npm run build
 ```
+
+---
+
+## Vercel Environment Variables (Security & AI Vision OCR)
+
+Configure these in **Vercel Dashboard → Project → Settings → Environment Variables** (then redeploy):
+
+| Variable | Required | Description |
+| :--- | :--- | :--- |
+| `OMNICALC_ACCESS_CODES` | Recommended | Comma-separated invite passcodes (e.g. `my-secret-pass,friend-code-1`). When set, OmniCalc locks behind a private invite screen and blocks all unauthenticated `/api/*` requests with `401`. Remove a code anytime to revoke access. |
+| `OMNICALC_ALLOWED_EMAILS` | Optional | Comma-separated email allowlist (e.g. `you@gmail.com,friend@gmail.com`). When set, users must enter both an approved email and a valid access code. |
+| `OMNICALC_ADMIN_SECRET` | Optional | Custom random string used to HMAC-sign `HttpOnly` session cookies (auto-derived if omitted). |
+| `GEMINI_API_KEY` | Recommended | Free Google AI Studio key (`https://aistudio.google.com/apikey`) enabling Photomath-grade 2D AI Vision OCR for integrals, radicals, stacked fractions, and handwritten math on Vercel. |
+

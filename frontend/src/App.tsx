@@ -15,7 +15,14 @@ import type {
 } from './types/math';
 import { CURVE_PALETTE, type ExamplePreset } from './data/examples';
 import { compileExpressionItem } from './engine/clientMath';
-import { checkBackendHealth, computeExpression } from './engine/apiClient';
+import {
+  checkAuthStatus,
+  checkBackendHealth,
+  computeExpression,
+  logoutSession,
+  type AuthStatus,
+} from './engine/apiClient';
+import { AccessGate } from './components/AccessGate';
 import { HeaderBar } from './components/HeaderBar';
 import { ExpressionRow } from './components/ExpressionRow';
 import { GraphCanvas } from './components/GraphCanvas';
@@ -86,6 +93,7 @@ export function App() {
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
   const [stepsExprId, setStepsExprId] = useState<string | null>(null);
   const [backendOnline, setBackendOnline] = useState(true);
+  const [auth, setAuth] = useState<AuthStatus | null>(null);
 
   const [viewport, setViewport] = useState<GraphViewport>(DEFAULT_VIEWPORT);
   const [graphSettings, setGraphSettings] = useState<GraphSettings>({
@@ -102,6 +110,17 @@ export function App() {
   const activeInputHandleRef = useRef<MathInputHandle | null>(null);
   const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
   const debounceTimersRef = useRef<Map<string, number>>(new Map());
+
+  // Check private invite-only access status on mount
+  useEffect(() => {
+    let mounted = true;
+    void checkAuthStatus().then((st) => {
+      if (mounted) setAuth(st);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   // Sync theme attribute on document root
   useEffect(() => {
@@ -277,15 +296,17 @@ export function App() {
     [graphSettings.angleMode, paramsMap, backendOnline]
   );
 
-  // Trigger initial CAS evaluation for preloaded expressions & when angleMode flips
+  // Trigger initial CAS evaluation for preloaded expressions once authenticated
+  const isUnlocked = auth !== null && (!auth.protected || auth.authenticated);
   useEffect(() => {
+    if (!isUnlocked) return;
     for (const item of expressions) {
       if (item.latex.trim() && !item.sliderVar && !item.result && !item.loading) {
         runComputeForExpr(item.id, item.latex, item.activeAction ?? 'auto', true);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [backendOnline]);
+  }, [backendOnline, isUnlocked]);
 
   const handleAngleModeChange = (nextAngle: AngleMode) => {
     setGraphSettings((s) => ({ ...s, angleMode: nextAngle }));
@@ -515,6 +536,23 @@ export function App() {
     [expressions]
   );
 
+  // While verifying private access status, render clean blank surface
+  if (auth === null) {
+    return <div className="access-gate-shell" />;
+  }
+
+  // Enforce private invite-only gate before revealing calculator or grapher
+  if (auth.protected && !auth.authenticated) {
+    return (
+      <AccessGate
+        requireEmail={auth.requireEmail}
+        onAuthenticated={(user) =>
+          setAuth({ ...auth, authenticated: true, user })
+        }
+      />
+    );
+  }
+
   return (
     <div className={`studio-shell studio-shell--${mode}`}>
       <HeaderBar
@@ -523,6 +561,11 @@ export function App() {
         theme={theme}
         backendOnline={backendOnline}
         keypadOpen={keypadOpen}
+        protectedMode={auth.protected}
+        onLogout={async () => {
+          await logoutSession();
+          setAuth({ ...auth, authenticated: false, user: null });
+        }}
         onModeChange={setMode}
         onAngleModeChange={handleAngleModeChange}
         onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}

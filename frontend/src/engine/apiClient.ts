@@ -1,15 +1,95 @@
 import type { AngleMode, ComputeAction, ComputeResult, OcrResult } from '../types/math';
 import { evaluateLocally } from './clientMath';
+import { cleanBrowserOcrMath, preprocessImageForBrowserOcr } from './ocrPreprocess';
 
-export async function checkBackendHealth(): Promise<{ online: boolean; ocr: boolean }> {
+const GEMINI_KEY_STORAGE = 'omnicalc_gemini_vision_key';
+
+export function getSavedVisionKey(): string {
+  try {
+    return localStorage.getItem(GEMINI_KEY_STORAGE) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setSavedVisionKey(key: string): void {
+  try {
+    const trimmed = key.trim();
+    if (trimmed) localStorage.setItem(GEMINI_KEY_STORAGE, trimmed);
+    else localStorage.removeItem(GEMINI_KEY_STORAGE);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export interface AuthStatus {
+  protected: boolean;
+  authenticated: boolean;
+  requireEmail: boolean;
+  user?: string | null;
+}
+
+export async function checkAuthStatus(): Promise<AuthStatus> {
+  try {
+    const res = await fetch('/api/auth/status', { credentials: 'same-origin' });
+    if (!res.ok) {
+      return { protected: false, authenticated: true, requireEmail: false };
+    }
+    return (await res.json()) as AuthStatus;
+  } catch {
+    return { protected: false, authenticated: true, requireEmail: false };
+  }
+}
+
+export async function loginWithInvite(
+  accessCode: string,
+  email?: string
+): Promise<{ ok: boolean; user?: string; error?: string }> {
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accessCode, email }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      return { ok: false, error: data.error || data.detail || 'Invalid access code.' };
+    }
+    return { ok: true, user: data.user };
+  } catch {
+    return { ok: false, error: 'Unable to reach authentication server.' };
+  }
+}
+
+export async function logoutSession(): Promise<void> {
+  try {
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+  } catch {
+    // ignore
+  }
+}
+
+export async function checkBackendHealth(): Promise<{
+  online: boolean;
+  ocr: boolean;
+  cloudVision?: boolean;
+}> {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 6000);
-    const res = await fetch('/api/health', { signal: controller.signal });
+    const res = await fetch('/api/health', {
+      signal: controller.signal,
+      credentials: 'same-origin',
+    });
     clearTimeout(timer);
     if (!res.ok) return { online: false, ocr: false };
     const data = await res.json();
-    return { online: data.status === 'ok', ocr: Boolean(data.ocr) };
+    return {
+      online: data.status === 'ok',
+      ocr: Boolean(data.ocr),
+      cloudVision: Boolean(data.cloudVision),
+    };
   } catch {
     return { online: false, ocr: false };
   }
@@ -43,6 +123,7 @@ export async function computeExpression(
     const endpoint = includeSteps ? '/api/steps' : '/api/compute';
     const res = await fetch(endpoint, {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         latex,
@@ -66,40 +147,13 @@ export async function computeExpression(
   }
 }
 
-function cleanBrowserOcrText(raw: string): string {
-  const lines = raw
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-  if (lines.length === 0) return '';
-  const best = lines.reduce((a, b) => {
-    const score = (s: string) => (s.match(/[0-9+\-*/=^()xXyY]/g) ?? []).length;
-    return score(b) > score(a) ? b : a;
-  });
-
-  return best
-    .replace(/[—–−]/g, '-')
-    .replace(/×/g, '*')
-    .replace(/÷/g, '/')
-    .replace(/²/g, '^2')
-    .replace(/³/g, '^3')
-    .replace(/⁴/g, '^4')
-    .replace(/π/g, '\\pi ')
-    .replace(/√/g, '\\sqrt')
-    .replace(/≤/g, '\\le ')
-    .replace(/≥/g, '\\ge ')
-    .replace(/([a-zA-Z])\?(?=\s*[+\-=)]|\s*$)/g, '$1^2')
-    .replace(/([a-zA-Z])([2-9])(?=\s*[+\-=)]|\s*$)/g, '$1^$2')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 async function runBrowserOcrFallback(file: Blob, angleMode: AngleMode): Promise<OcrResult> {
   const t0 = performance.now();
   try {
+    const preprocessed = await preprocessImageForBrowserOcr(file);
     const Tesseract = await import('tesseract.js');
-    const result = await Tesseract.recognize(file, 'eng');
-    const recognized = cleanBrowserOcrText(result.data.text || '');
+    const result = await Tesseract.recognize(preprocessed, 'eng');
+    const recognized = cleanBrowserOcrMath(result.data.text || '');
     const elapsedMs = Math.round(performance.now() - t0);
 
     if (!recognized) {
@@ -149,17 +203,22 @@ export async function scanMathPhoto(
     form.append('file', file, filename);
     form.append('angleMode', angleMode);
 
+    const headers: Record<string, string> = {};
+    const savedVisionKey = getSavedVisionKey();
+    if (savedVisionKey) {
+      headers['x-gemini-api-key'] = savedVisionKey;
+    }
+
     const res = await fetch('/api/ocr', {
       method: 'POST',
+      credentials: 'same-origin',
+      headers,
       body: form,
     });
     if (res.ok) {
       return (await res.json()) as OcrResult;
     }
-    // In serverless deployments (e.g. Vercel), /api/ocr returns 501 -> use browser tesseract.js OCR!
-    if (res.status === 501 || res.status === 404 || res.status === 405) {
-      return await runBrowserOcrFallback(file, angleMode);
-    }
+    // In serverless deployments without GEMINI_API_KEY, /api/ocr returns 501 -> use preprocessed browser OCR!
     return await runBrowserOcrFallback(file, angleMode);
   } catch {
     return await runBrowserOcrFallback(file, angleMode);

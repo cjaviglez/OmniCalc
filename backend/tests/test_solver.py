@@ -191,4 +191,47 @@ def test_ocr_quadratic_photo():
     assert "2" in data["solution"]["exactLatex"] and "3" in data["solution"]["exactLatex"]
 
 
+def test_private_access_gate_and_auth_flow(monkeypatch):
+    monkeypatch.setenv("OMNICALC_ACCESS_CODES", "vip-pass-1,vip-pass-2")
+    monkeypatch.setenv("OMNICALC_ALLOWED_EMAILS", "owner@example.com,friend@example.com")
+
+    anon = TestClient(app)
+
+    # 1. Unauthenticated requests to compute/steps must be blocked with 401
+    st = anon.get("/api/auth/status").json()
+    assert st["protected"] is True
+    assert st["authenticated"] is False
+    assert st["requireEmail"] is True
+    assert anon.post("/api/compute", json={"latex": "2+2"}).status_code == 401
+
+    # 2. Unapproved email or wrong code fails with 401
+    bad_email = anon.post(
+        "/api/auth/login",
+        json={"accessCode": "vip-pass-1", "email": "intruder@example.com"},
+    )
+    assert bad_email.status_code == 401
+
+    bad_code = anon.post(
+        "/api/auth/login",
+        json={"accessCode": "wrong-code", "email": "owner@example.com"},
+    )
+    assert bad_code.status_code == 401
+
+    # 3. Valid invite code + approved email sets HttpOnly session cookie and unlocks API
+    ok_login = anon.post(
+        "/api/auth/login",
+        json={"accessCode": "vip-pass-1", "email": "owner@example.com"},
+    )
+    assert ok_login.status_code == 200
+    assert anon.get("/api/auth/status").json()["authenticated"] is True
+    comp = anon.post("/api/compute", json={"latex": "2+2"})
+    assert comp.status_code == 200
+    assert comp.json()["exactLatex"] == "4"
+
+    # 4. Logout immediately revokes session cookie
+    anon.post("/api/auth/logout")
+    assert anon.post("/api/compute", json={"latex": "2+2"}).status_code == 401
+
+
+
 

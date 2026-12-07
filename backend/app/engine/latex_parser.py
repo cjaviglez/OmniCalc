@@ -319,6 +319,8 @@ def parse_latex_expr(
     s = _preprocess_special_functions(normalize_latex(latex))
     if not s:
         raise ValueError("Empty mathematical expression.")
+    if re.search(r"[+\-*/]\s*$", s):
+        raise ValueError("Incomplete expression: trailing operator.")
 
     # Use fallback directly for constructs that sympy's antlr parse_latex struggles with
     needs_fallback = any(

@@ -7,6 +7,7 @@ import {
   Columns2,
   Keyboard,
   LineChart,
+  LogOut,
   Moon,
   Sun,
 } from 'lucide-react';
@@ -19,6 +20,8 @@ interface HeaderBarProps {
   theme: 'light' | 'dark';
   backendOnline: boolean;
   keypadOpen: boolean;
+  protectedMode?: boolean;
+  onLogout?: () => void;
   onModeChange: (mode: WorkspaceMode) => void;
   onAngleModeChange: (mode: AngleMode) => void;
   onToggleTheme: () => void;
@@ -33,6 +36,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   theme,
   backendOnline,
   keypadOpen,
+  protectedMode,
+  onLogout,
   onModeChange,
   onAngleModeChange,
   onToggleTheme,
@@ -185,6 +190,18 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         >
           {theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}
         </button>
+
+        {protectedMode && onLogout && (
+          <button
+            type="button"
+            id="logout-btn"
+            className="icon-btn"
+            title="Lock / Sign Out"
+            onClick={onLogout}
+          >
+            <LogOut size={15} />
+          </button>
+        )}
       </div>
     </header>
   );

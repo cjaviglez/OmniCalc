@@ -6,13 +6,19 @@ import {
   Loader2,
   PlusCircle,
   RefreshCw,
+  Settings2,
   Sparkles,
   Upload,
   X,
 } from 'lucide-react';
 import type { AngleMode, ComputeResult, OcrResult } from '../types/math';
-import { computeExpression, scanMathPhoto } from '../engine/apiClient';
-import { MathInput } from './MathInput';
+import {
+  computeExpression,
+  getSavedVisionKey,
+  scanMathPhoto,
+  setSavedVisionKey,
+} from '../engine/apiClient';
+import { MathInput, type MathInputHandle } from './MathInput';
 import { MathDisplay } from './MathDisplay';
 
 interface PhotoSolverModalProps {
@@ -33,7 +39,17 @@ interface SampleCard {
 const SAMPLE_PHOTOS: SampleCard[] = [
   { id: 'linear', label: 'Linear Equation', drawText: '2x + 6 = 14', sub: 'Solve for x' },
   { id: 'quadratic', label: 'Quadratic', drawText: 'x² - 5x + 6 = 0', sub: 'Factor & roots' },
-  { id: 'fraction', label: 'Arithmetic', drawText: '3(x + 4) = 27', sub: 'Distribute & solve' },
+  { id: 'radical', label: 'Radical', drawText: '√(64 - x²)', sub: 'Square root' },
+];
+
+const QUICK_FIX_KEYS: Array<{ label: string; insert: string }> = [
+  { label: '√□', insert: '\\sqrt{#0}' },
+  { label: 'x²', insert: '^2' },
+  { label: 'a/b', insert: '\\frac{#0}{#?}' },
+  { label: '∫ₐᵇ', insert: '\\int_{#0}^{#?}#?\\,dx' },
+  { label: 'd/dx', insert: '\\frac{d}{dx}\\left(#0\\right)' },
+  { label: 'π', insert: '\\pi' },
+  { label: '=', insert: '=' },
 ];
 
 function createSampleMathImageBlob(text: string): Promise<Blob> {
@@ -44,11 +60,9 @@ function createSampleMathImageBlob(text: string): Promise<Blob> {
     const ctx = canvas.getContext('2d');
     if (!ctx) return reject(new Error('Canvas unavailable'));
 
-    // Paper-like background with subtle grain
     ctx.fillStyle = '#fcfbf8';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // Notebook ruled lines
     ctx.strokeStyle = 'rgba(59, 130, 246, 0.14)';
     ctx.lineWidth = 1;
     for (let y = 36; y < canvas.height; y += 36) {
@@ -79,6 +93,7 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
   onAddToWorkspace,
 }) => {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [lastBlob, setLastBlob] = useState<{ blob: Blob; name: string } | null>(null);
   const [scanning, setScanning] = useState(false);
   const [solving, setSolving] = useState(false);
   const [ocrResult, setOcrResult] = useState<OcrResult | null>(null);
@@ -87,10 +102,13 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
+  const [visionSettingsOpen, setVisionSettingsOpen] = useState(false);
+  const [visionKeyDraft, setVisionKeyDraft] = useState(() => getSavedVisionKey());
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const editFieldHandleRef = useRef<MathInputHandle | null>(null);
 
   const stopCamera = useCallback(() => {
     if (streamRef.current) {
@@ -112,6 +130,7 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       const url = URL.createObjectURL(blob);
       setPreviewUrl(url);
+      setLastBlob({ blob, name: filename });
       setScanning(true);
       setError(null);
       setOcrResult(null);
@@ -135,7 +154,6 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
     [angleMode, previewUrl, stopCamera]
   );
 
-  // Support Ctrl+V paste of screenshots right inside the Photo Solver modal!
   useEffect(() => {
     if (!open) return;
     const handlePaste = (e: ClipboardEvent) => {
@@ -218,7 +236,17 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
     }
   };
 
+  const handleSaveVisionKey = () => {
+    setSavedVisionKey(visionKeyDraft);
+    setVisionSettingsOpen(false);
+    if (lastBlob) {
+      void processBlob(lastBlob.blob, lastBlob.name);
+    }
+  };
+
   if (!open) return null;
+
+  const hasVisionKey = Boolean(getSavedVisionKey());
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Photo Math Scanner">
@@ -227,12 +255,46 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
           <div className="photo-modal-title">
             <Camera size={18} />
             <h2>Photo Math Scanner</h2>
-            <span className="steps-engine-tag">Vision LaTeX OCR + SymPy Steps</span>
+            <span className="steps-engine-tag">
+              {hasVisionKey ? 'AI Vision OCR + SymPy' : 'Math OCR + SymPy Steps'}
+            </span>
           </div>
-          <button type="button" className="icon-btn" onClick={onClose} title="Close">
-            <X size={18} />
-          </button>
+          <div className="photo-modal-header-actions">
+            <button
+              type="button"
+              className={`secondary-btn secondary-btn--sm ${visionSettingsOpen || hasVisionKey ? 'is-active-vision' : ''}`}
+              onClick={() => setVisionSettingsOpen((v) => !v)}
+              title="Enable Photomath-grade 2D AI Vision OCR (integrals, fractions, handwriting)"
+            >
+              <Settings2 size={13} />
+              <span>{hasVisionKey ? 'AI Vision On' : 'AI Vision Boost'}</span>
+            </button>
+            <button type="button" className="icon-btn" onClick={onClose} title="Close">
+              <X size={18} />
+            </button>
+          </div>
         </header>
+
+        {visionSettingsOpen && (
+          <div className="vision-settings-bar">
+            <div className="vision-settings-text">
+              <strong>AI Vision Boost (Recommended for integrals, fractions &amp; handwriting):</strong>{' '}
+              Paste a free Gemini API key (stored only in your browser) for 99% Photomath-grade 2D LaTeX recognition.
+            </div>
+            <div className="vision-settings-form">
+              <input
+                type="password"
+                className="vision-key-input"
+                placeholder="AIza... (optional Gemini API key)"
+                value={visionKeyDraft}
+                onChange={(e) => setVisionKeyDraft(e.target.value)}
+              />
+              <button type="button" className="primary-btn primary-btn--sm" onClick={handleSaveVisionKey}>
+                Save &amp; Re-scan
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="photo-modal-body">
           {/* Upload / Camera / Paste Zone */}
@@ -247,7 +309,7 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
                     onClick={captureFromCamera}
                   >
                     <Camera size={15} />
-                    <span>Capture & Solve</span>
+                    <span>Capture &amp; Solve</span>
                   </button>
                   <button type="button" className="secondary-btn" onClick={stopCamera}>
                     Cancel
@@ -296,7 +358,7 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
                       Drop an equation photo, click to browse, or press <kbd>Ctrl+V</kbd>
                     </p>
                     <p className="photo-dropzone-sub">
-                      Supports printed & neat handwritten equations, fractions, roots, and integrals (PNG, JPG, WebP)
+                      Supports printed &amp; handwritten equations, radicals, fractions, and integrals (PNG, JPG, WebP)
                     </p>
                   </div>
                 )}
@@ -318,7 +380,6 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
               </button>
             </div>
 
-            {/* Built-in test photos so anyone can verify OCR immediately */}
             <div className="sample-photos-box">
               <span className="steps-section-label">Try a Sample Math Photo</span>
               <div className="sample-photos-grid">
@@ -338,7 +399,7 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
             </div>
           </div>
 
-          {/* Recognition Result + Editable MathLive + Instant Step-by-Step Solution */}
+          {/* Recognition Result + Editable MathLive + Quick Fix Bar + Instant Step-by-Step Solution */}
           <div className="photo-right-col">
             {scanning ? (
               <div className="photo-status-box">
@@ -370,6 +431,9 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
                       id="photo-recognized-input"
                       value={editedLatex}
                       onChange={setEditedLatex}
+                      onFocus={(h) => {
+                        editFieldHandleRef.current = h;
+                      }}
                       onEnter={() => void handleResolveEdited()}
                       ariaLabel="Edit recognized math expression"
                     />
@@ -384,6 +448,28 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
                     <RefreshCw size={14} className={solving ? 'spin-icon' : ''} />
                     <span>Re-solve</span>
                   </button>
+                </div>
+
+                {/* One-tap quick symbol fix chips */}
+                <div className="photo-quick-fix-bar">
+                  <span className="photo-quick-fix-label">Quick insert:</span>
+                  {QUICK_FIX_KEYS.map((k) => (
+                    <button
+                      key={k.label}
+                      type="button"
+                      className="action-chip"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        if (editFieldHandleRef.current) {
+                          editFieldHandleRef.current.insert(k.insert);
+                        } else {
+                          setEditedLatex((prev) => prev + k.insert.replace(/#0|#\?/g, ''));
+                        }
+                      }}
+                    >
+                      {k.label}
+                    </button>
+                  ))}
                 </div>
               </div>
             )}
@@ -407,7 +493,7 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
                           }}
                         >
                           <PlusCircle size={14} />
-                          <span>Add to Workspace & Graph</span>
+                          <span>Add to Workspace &amp; Graph</span>
                         </button>
                       </div>
                       <div className="steps-math-scroll">
@@ -439,7 +525,8 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
                 ) : (
                   <div className="photo-error-box">
                     <p>
-                      Could not solve automatically: {solution.error}. Edit the formula above and click{' '}
+                      Could not solve automatically: {solution.error}. Edit the formula above (or tap{' '}
+                      <strong>AI Vision Boost</strong> for handwritten/2D integrals) and click{' '}
                       <strong>Re-solve</strong>.
                     </p>
                   </div>
@@ -453,7 +540,7 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
                 <h3>Instant Photomath-Style Recognition</h3>
                 <p>
                   Upload a screenshot, snap a photo, paste with <kbd>Ctrl+V</kbd>, or click a sample photo on the left.
-                  OmniCalc converts the image to editable LaTeX and immediately computes every step.
+                  For handwritten notes, integrals, or nested fractions, tap <strong>AI Vision Boost</strong> in the header.
                 </p>
               </div>
             )}

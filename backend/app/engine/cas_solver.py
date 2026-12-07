@@ -242,8 +242,9 @@ def solve_request(req: ComputeRequest) -> ComputeResponse:
             if isinstance(antideriv, sp.Integral):
                 exact_tex = sp.latex(antideriv)
             else:
-                antideriv = sp.simplify(antideriv)
-                exact_tex = f"{sp.latex(antideriv)} + C"
+                # Keep readable factored/together form instead of expanding log(6)^8 -> log(1679616)
+                cand = sp.factor(antideriv) if not antideriv.has(sp.log) else sp.together(antideriv)
+                exact_tex = f"{sp.latex(cand)} + C"
             if req.includeSteps:
                 steps = steps_for_integral(integrand, var, antideriv)
             return ComputeResponse(

@@ -1,0 +1,25 @@
+import { describe, expect, it } from 'vitest';
+import { cleanBrowserOcrMath } from '../ocrPreprocess';
+
+describe('cleanBrowserOcrMath', () => {
+  it('repairs radical V-hook and superscript-* misreads like 0V64 - x * into \\sqrt{64 - x^2}', () => {
+    expect(cleanBrowserOcrMath('0V64 - x *')).toBe('\\sqrt{64 - x^2}');
+    expect(cleanBrowserOcrMath('V64 - x*')).toBe('\\sqrt{64 - x^2}');
+    expect(cleanBrowserOcrMath('y = √(64 - x²)')).toBe('y = \\sqrt{64 - x^2}');
+  });
+
+  it('repairs superscript-2 misreads like x? and x2 in quadratics', () => {
+    expect(cleanBrowserOcrMath('x? - 5x + 6 = 0')).toBe('x^2 - 5x + 6 = 0');
+    expect(cleanBrowserOcrMath('x2 - 5x + 6 = 0')).toBe('x^2 - 5x + 6 = 0');
+  });
+
+  it('preserves clean linear equations and strips dangling operators', () => {
+    expect(cleanBrowserOcrMath('2x + 6 = 14')).toBe('2x + 6 = 14');
+    expect(cleanBrowserOcrMath('3(x + 4) = 27 +')).toBe('3(x + 4) = 27');
+  });
+
+  it('repairs Tesseract integral bracket and In->ln misreads like [xIn6xdx', () => {
+    const out = cleanBrowserOcrMath('Evaluate the following integral.\n[xIn6xdx');
+    expect(out).toBe('\\int x \\ln\\left(6x\\right) \\,dx');
+  });
+});
