@@ -27,6 +27,7 @@ interface PhotoSolverModalProps {
   open: boolean;
   angleMode: AngleMode;
   backendOnline: boolean;
+  serverCloudVision?: boolean;
   onClose: () => void;
   onAddToWorkspace: (latex: string, solution?: ComputeResult | null) => void;
 }
@@ -141,6 +142,7 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
   open,
   angleMode,
   backendOnline,
+  serverCloudVision = false,
   onClose,
   onAddToWorkspace,
 }) => {
@@ -362,7 +364,8 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
 
   if (!open) return null;
 
-  const hasVisionKey = Boolean(getSavedVisionKey());
+  const hasLocalVisionKey = Boolean(getSavedVisionKey());
+  const aiVisionActive = serverCloudVision || hasLocalVisionKey;
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Photo Math Scanner">
@@ -372,18 +375,18 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
             <Camera size={18} />
             <h2>Photo Math Scanner</h2>
             <span className="steps-engine-tag">
-              {hasVisionKey ? 'AI Vision + SymPy' : '2D Math OCR + SymPy'}
+              {aiVisionActive ? 'AI Vision + SymPy' : '2D Math OCR + SymPy'}
             </span>
           </div>
           <div className="photo-modal-header-actions">
             <button
               type="button"
-              className={`secondary-btn secondary-btn--sm ${visionSettingsOpen || hasVisionKey ? 'is-active-vision' : ''}`}
+              className={`secondary-btn secondary-btn--sm ${visionSettingsOpen || aiVisionActive ? 'is-active-vision' : ''}`}
               onClick={() => setVisionSettingsOpen((v) => !v)}
               title="Enable Photomath-grade AI Vision (reads written instructions, integrals, exponents & handwriting)"
             >
               <Settings2 size={13} />
-              <span>{hasVisionKey ? 'AI Vision On' : 'AI Vision Boost'}</span>
+              <span>{aiVisionActive ? 'AI Vision On' : 'AI Vision Boost'}</span>
             </button>
             <button type="button" className="icon-btn" onClick={onClose} title="Close">
               <X size={18} />
@@ -394,15 +397,26 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
         {visionSettingsOpen && (
           <div className="vision-settings-bar">
             <div className="vision-settings-text">
-              <strong>AI Vision Boost (Best for screenshots with instructions, integrals &amp; handwriting):</strong>{' '}
-              Paste a free <strong>Gemini</strong> (<code>AIza…</code>), <strong>Groq</strong> (<code>gsk_…</code>), or{' '}
-              <strong>OpenAI</strong> (<code>sk-…</code>) key — stored only in your browser.
+              {serverCloudVision ? (
+                <>
+                  <strong>Server AI Vision Connected:</strong> Every device automatically reads written instructions,
+                  integrals, exponents &amp; handwriting with Cloud Vision AI. You can optionally override with a
+                  personal key below.
+                </>
+              ) : (
+                <>
+                  <strong>AI Vision Boost (Best for screenshots with instructions, integrals &amp; handwriting):</strong>{' '}
+                  Paste a free <strong>Gemini</strong> (<code>AIza…</code>), <strong>Groq</strong> (<code>gsk_…</code>),{' '}
+                  <strong>OpenRouter</strong> (<code>sk-or-…</code>), or <strong>OpenAI</strong> (<code>sk-…</code>) key —
+                  stored only in your browser.
+                </>
+              )}
             </div>
             <div className="vision-settings-form">
               <input
                 type="password"
                 className="vision-key-input"
-                placeholder="AIza… / gsk_… / sk-…"
+                placeholder="AIza… / gsk_… / sk-or-… / sk-…"
                 value={visionKeyDraft}
                 onChange={(e) => setVisionKeyDraft(e.target.value)}
               />

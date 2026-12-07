@@ -150,7 +150,6 @@ def _parse_vision_json(raw_text: str, engine: str, elapsed_ms: int) -> VisionPar
 
 
 def _call_gemini(image_bytes: bytes, mime_type: str, key: str) -> VisionParseResult:
-    t0 = time.perf_counter()
     b64_img = base64.b64encode(image_bytes).decode("ascii")
     payload = {
         "contents": [
@@ -167,28 +166,42 @@ def _call_gemini(image_bytes: bytes, mime_type: str, key: str) -> VisionParseRes
             "responseMimeType": "application/json",
         },
     }
-    url = (
-        "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"gemini-2.5-flash:generateContent?key={key}"
-    )
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=16) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="ignore")[:240]
-        raise RuntimeError(f"Gemini Vision HTTP {exc.code}: {detail}") from exc
+    custom_model = os.environ.get("GEMINI_MODEL", "").strip()
+    models = [m for m in [custom_model, "gemini-2.5-flash", "gemini-2.0-flash"] if m]
+    # Deduplicate while preserving order
+    models = list(dict.fromkeys(models))
 
-    candidates = body.get("candidates") or []
-    parts = (candidates[0].get("content") or {}).get("parts") or [] if candidates else []
-    raw_text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
-    elapsed_ms = int((time.perf_counter() - t0) * 1000)
-    return _parse_vision_json(raw_text, "gemini-2.5-flash", elapsed_ms)
+    last_err: Optional[Exception] = None
+    for model_name in models:
+        t0 = time.perf_counter()
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model_name}:generateContent?key={key}"
+        )
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=16) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+            candidates = body.get("candidates") or []
+            parts = (candidates[0].get("content") or {}).get("parts") or [] if candidates else []
+            raw_text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            return _parse_vision_json(raw_text, model_name, elapsed_ms)
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="ignore")[:240]
+            last_err = RuntimeError(f"Gemini Vision ({model_name}) HTTP {exc.code}: {detail}")
+            # Invalid key / auth error should fail immediately rather than retrying other models
+            if exc.code in (400, 401, 403):
+                raise last_err from exc
+        except Exception as exc:
+            last_err = exc
+
+    raise RuntimeError(str(last_err or "Gemini Vision failed"))
 
 
 def _call_openai_compat(
@@ -198,6 +211,7 @@ def _call_openai_compat(
     url: str,
     model: str,
     engine_label: str,
+    extra_headers: Optional[dict[str, str]] = None,
 ) -> VisionParseResult:
     t0 = time.perf_counter()
     b64_img = base64.b64encode(image_bytes).decode("ascii")
@@ -216,13 +230,17 @@ def _call_openai_compat(
             }
         ],
     }
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {key}",
+    }
+    if extra_headers:
+        headers.update(extra_headers)
+
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {key}",
-        },
+        headers=headers,
         method="POST",
     )
     try:
@@ -244,8 +262,8 @@ def recognize_with_cloud_vision(
     explicit_key: Optional[str] = None,
 ) -> Optional[VisionParseResult]:
     """
-    Auto-detect and call Gemini (AIza...), Groq (gsk_...), or OpenAI (sk-...) Vision AI
-    to read BOTH screenshot instructions and 2D math expressions into structured SymPy inputs.
+    Auto-detect and call Gemini (AIza...), Groq (gsk_...), OpenRouter (sk-or-...), or OpenAI (sk-...)
+    Vision AI to read BOTH screenshot instructions and 2D math expressions into structured SymPy inputs.
     """
     safe_mime = mime_type if mime_type and mime_type.startswith("image/") else "image/png"
     key = (explicit_key or "").strip()
@@ -258,8 +276,18 @@ def recognize_with_cloud_vision(
                 safe_mime,
                 key,
                 "https://api.groq.com/openai/v1/chat/completions",
-                "meta-llama/llama-4-scout-17b-16e-instruct",
+                os.environ.get("GROQ_VISION_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct"),
                 "groq-vision",
+            )
+        if key.startswith("sk-or-"):
+            return _call_openai_compat(
+                image_bytes,
+                safe_mime,
+                key,
+                "https://openrouter.ai/api/v1/chat/completions",
+                os.environ.get("OPENROUTER_VISION_MODEL", "google/gemini-2.0-flash-001"),
+                "openrouter-vision",
+                extra_headers={"X-Title": "OmniCalc"},
             )
         if key.startswith("sk-"):
             return _call_openai_compat(
@@ -267,7 +295,7 @@ def recognize_with_cloud_vision(
                 safe_mime,
                 key,
                 "https://api.openai.com/v1/chat/completions",
-                "gpt-4o-mini",
+                os.environ.get("OPENAI_VISION_MODEL", "gpt-4o-mini"),
                 "openai-vision",
             )
         return _call_gemini(image_bytes, safe_mime, key)
@@ -284,8 +312,20 @@ def recognize_with_cloud_vision(
             safe_mime,
             groq_env,
             "https://api.groq.com/openai/v1/chat/completions",
-            "meta-llama/llama-4-scout-17b-16e-instruct",
+            os.environ.get("GROQ_VISION_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct"),
             "groq-vision",
+        )
+
+    openrouter_env = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    if openrouter_env:
+        return _call_openai_compat(
+            image_bytes,
+            safe_mime,
+            openrouter_env,
+            "https://openrouter.ai/api/v1/chat/completions",
+            os.environ.get("OPENROUTER_VISION_MODEL", "google/gemini-2.0-flash-001"),
+            "openrouter-vision",
+            extra_headers={"X-Title": "OmniCalc"},
         )
 
     openai_env = os.environ.get("OPENAI_API_KEY", "").strip()
@@ -295,7 +335,7 @@ def recognize_with_cloud_vision(
             safe_mime,
             openai_env,
             "https://api.openai.com/v1/chat/completions",
-            "gpt-4o-mini",
+            os.environ.get("OPENAI_VISION_MODEL", "gpt-4o-mini"),
             "openai-vision",
         )
 
@@ -306,5 +346,6 @@ def has_server_cloud_vision() -> bool:
     return bool(
         os.environ.get("GEMINI_API_KEY", "").strip()
         or os.environ.get("GROQ_API_KEY", "").strip()
+        or os.environ.get("OPENROUTER_API_KEY", "").strip()
         or os.environ.get("OPENAI_API_KEY", "").strip()
     )

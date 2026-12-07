@@ -109,6 +109,7 @@ export function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [stepsExprId, setStepsExprId] = useState<string | null>(null);
   const [backendOnline, setBackendOnline] = useState(true);
+  const [serverCloudVision, setServerCloudVision] = useState(false);
   const [auth, setAuth] = useState<AuthStatus | null>(null);
 
   const [viewport, setViewport] = useState<GraphViewport>(DEFAULT_VIEWPORT);
@@ -161,7 +162,10 @@ export function App() {
     let mounted = true;
     const probe = async () => {
       const h = await checkBackendHealth();
-      if (mounted) setBackendOnline(h.online);
+      if (mounted) {
+        setBackendOnline(h.online);
+        setServerCloudVision(Boolean(h.cloudVision));
+      }
     };
     void probe();
     const timer = window.setInterval(probe, 15000);
@@ -837,6 +841,7 @@ export function App() {
         open={photoModalOpen}
         angleMode={graphSettings.angleMode}
         backendOnline={backendOnline}
+        serverCloudVision={serverCloudVision}
         onClose={() => setPhotoModalOpen(false)}
         onAddToWorkspace={(latex, sol) => {
           const newId = handleAddExpression(latex, sol);
