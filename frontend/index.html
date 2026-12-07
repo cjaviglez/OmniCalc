@@ -24,6 +24,26 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        try {
+          var m = document.cookie.match(/(?:^|;\s*)omnicalc_theme=(dark|light)(?:;|$)/);
+          var theme = m ? m[1] : null;
+          if (!theme) {
+            var raw = localStorage.getItem('omnicalc_workspace_v2');
+            if (raw) {
+              var p = JSON.parse(raw);
+              if (p && (p.theme === 'dark' || p.theme === 'light')) theme = p.theme;
+            }
+          }
+          if (theme === 'dark') {
+            document.documentElement.setAttribute('data-theme', 'dark');
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', '#0f1116');
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

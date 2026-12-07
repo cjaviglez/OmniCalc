@@ -4,6 +4,7 @@ import {
   Calculator,
   Camera,
   ChevronDown,
+  Clock,
   HelpCircle,
   Keyboard,
   LineChart,
@@ -12,6 +13,7 @@ import {
   Sun,
 } from 'lucide-react';
 import type { AngleMode, WorkspaceMode } from '../types/math';
+import type { UserProfile } from '../engine/apiClient';
 import { EXAMPLE_PRESETS, type ExamplePreset } from '../data/examples';
 
 interface HeaderBarProps {
@@ -21,12 +23,15 @@ interface HeaderBarProps {
   backendOnline: boolean;
   keypadOpen: boolean;
   protectedMode?: boolean;
+  userProfile?: UserProfile | null;
+  historyCount?: number;
   onLogout?: () => void;
   onModeChange: (mode: WorkspaceMode) => void;
   onAngleModeChange: (mode: AngleMode) => void;
   onToggleTheme: () => void;
   onToggleKeypad: () => void;
   onOpenPhotoModal: () => void;
+  onOpenHistory: () => void;
   onOpenShortcuts: () => void;
   onSelectExample: (preset: ExamplePreset) => void;
 }
@@ -38,12 +43,15 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   backendOnline,
   keypadOpen,
   protectedMode,
+  userProfile,
+  historyCount = 0,
   onLogout,
   onModeChange,
   onAngleModeChange,
   onToggleTheme,
   onToggleKeypad,
   onOpenPhotoModal,
+  onOpenHistory,
   onOpenShortcuts,
   onSelectExample,
 }) => {
@@ -117,7 +125,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         </button>
       </div>
 
-      {/* Prominent Calculator ↔ Studio Toggle */}
+      {/* Prominent Calculator ↔ Graph Lab Toggle */}
       <nav className="mode-switcher" aria-label="Workspace view">
         <button
           type="button"
@@ -162,6 +170,30 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         >
           <Keyboard size={15} />
           <span>Keypad</span>
+        </button>
+
+        <button
+          type="button"
+          id="history-drawer-btn"
+          className="topbar-pill-btn"
+          title={
+            userProfile
+              ? `History & Account (${userProfile.email || userProfile.sub})`
+              : 'Calculation History & Google Sign-In'
+          }
+          onClick={onOpenHistory}
+        >
+          {userProfile?.picture ? (
+            <img
+              src={userProfile.picture}
+              alt=""
+              className="topbar-avatar-mini"
+              referrerPolicy="no-referrer"
+            />
+          ) : (
+            <Clock size={14} />
+          )}
+          <span>History{historyCount > 0 ? ` (${historyCount})` : ''}</span>
         </button>
 
         <span

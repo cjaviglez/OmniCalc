@@ -1,14 +1,21 @@
 import React, { useState } from 'react';
 import { Lock, Loader2, ShieldCheck } from 'lucide-react';
-import { loginWithInvite } from '../engine/apiClient';
+import { loginWithInvite, type UserProfile } from '../engine/apiClient';
+import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface AccessGateProps {
   requireEmail: boolean;
-  onAuthenticated: (user: string) => void;
+  googleClientId?: string | null;
+  inviteCodeEnabled?: boolean;
+  theme?: 'light' | 'dark';
+  onAuthenticated: (user: string, profile?: UserProfile | null) => void;
 }
 
 export const AccessGate: React.FC<AccessGateProps> = ({
   requireEmail,
+  googleClientId,
+  inviteCodeEnabled = true,
+  theme = 'light',
   onAuthenticated,
 }) => {
   const [accessCode, setAccessCode] = useState('');
@@ -31,7 +38,7 @@ export const AccessGate: React.FC<AccessGateProps> = ({
     const res = await loginWithInvite(accessCode, email || undefined);
     setSubmitting(false);
     if (res.ok) {
-      onAuthenticated(res.user || 'invited-user');
+      onAuthenticated(res.user || 'invited-user', res.profile ?? null);
     } else {
       setError(res.error || 'Access denied.');
     }
@@ -45,57 +52,84 @@ export const AccessGate: React.FC<AccessGateProps> = ({
         </div>
         <h1>OmniCalc</h1>
         <p className="access-gate-sub">
-          Private invite-only workspace. Enter the access code shared with you by the owner to continue.
+          {googleClientId
+            ? 'Protected workspace. Sign in with your approved Google account to unlock OmniCalc and sync your personal calculation history.'
+            : 'Private invite-only workspace. Enter the access code shared with you by the owner to continue.'}
         </p>
 
-        <form className="access-gate-form" onSubmit={handleSubmit}>
-          {requireEmail && (
+        {googleClientId && (
+          <div className="access-google-section">
+            <GoogleSignInButton
+              clientId={googleClientId}
+              theme={theme}
+              width={320}
+              onSuccess={(u, prof) => {
+                setError(null);
+                onAuthenticated(u, prof);
+              }}
+              onError={(msg) => setError(msg)}
+            />
+          </div>
+        )}
+
+        {googleClientId && inviteCodeEnabled && (
+          <div className="access-divider">
+            <span>or use invite code</span>
+          </div>
+        )}
+
+        {inviteCodeEnabled && (
+          <form className="access-gate-form" onSubmit={handleSubmit}>
+            {requireEmail && (
+              <label className="access-field">
+                <span>Approved Email</span>
+                <input
+                  type="email"
+                  autoComplete="email"
+                  placeholder="you@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                />
+              </label>
+            )}
+
             <label className="access-field">
-              <span>Approved Email</span>
+              <span>Access Code</span>
               <input
-                type="email"
-                autoComplete="email"
-                placeholder="you@example.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                type="password"
+                autoComplete="current-password"
+                placeholder="Enter invite access code"
+                value={accessCode}
+                onChange={(e) => setAccessCode(e.target.value)}
                 required
+                autoFocus={!googleClientId}
               />
             </label>
-          )}
 
-          <label className="access-field">
-            <span>Access Code</span>
-            <input
-              type="password"
-              autoComplete="current-password"
-              placeholder="Enter invite access code"
-              value={accessCode}
-              onChange={(e) => setAccessCode(e.target.value)}
-              required
-              autoFocus
-            />
-          </label>
+            {error && <div className="access-error">{error}</div>}
 
-          {error && <div className="access-error">{error}</div>}
+            <button
+              type="submit"
+              className="primary-btn access-submit-btn"
+              disabled={submitting}
+            >
+              {submitting ? (
+                <>
+                  <Loader2 size={15} className="spin-icon" />
+                  <span>Verifying…</span>
+                </>
+              ) : (
+                <>
+                  <ShieldCheck size={15} />
+                  <span>Unlock OmniCalc</span>
+                </>
+              )}
+            </button>
+          </form>
+        )}
 
-          <button
-            type="submit"
-            className="primary-btn access-submit-btn"
-            disabled={submitting}
-          >
-            {submitting ? (
-              <>
-                <Loader2 size={15} className="spin-icon" />
-                <span>Verifying…</span>
-              </>
-            ) : (
-              <>
-                <ShieldCheck size={15} />
-                <span>Unlock OmniCalc</span>
-              </>
-            )}
-          </button>
-        </form>
+        {!inviteCodeEnabled && error && <div className="access-error">{error}</div>}
       </div>
     </div>
   );

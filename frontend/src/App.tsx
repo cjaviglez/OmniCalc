@@ -26,10 +26,19 @@ import { compileExpressionItem } from './engine/clientMath';
 import {
   checkAuthStatus,
   checkBackendHealth,
+  clearUserHistory,
   computeExpression,
+  deleteHistoryEntry,
+  fetchUserHistory,
+  fetchUserPrefs,
   logoutSession,
+  saveHistoryEntry,
+  saveUserPrefs,
   type AuthStatus,
+  type HistoryEntry,
+  type UserProfile,
 } from './engine/apiClient';
+import { readPrefsCookie, writePrefsCookie } from './utils/cookies';
 import { AccessGate } from './components/AccessGate';
 import { HeaderBar } from './components/HeaderBar';
 import { ExpressionRow } from './components/ExpressionRow';
@@ -37,10 +46,12 @@ import { GraphCanvas } from './components/GraphCanvas';
 import { MathKeypad } from './components/MathKeypad';
 import { StepsPanel } from './components/StepsPanel';
 import { PhotoSolverModal } from './components/PhotoSolverModal';
+import { HistoryDrawer } from './components/HistoryDrawer';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import type { MathInputHandle } from './components/MathInput';
 
 const STORAGE_KEY = 'omnicalc_workspace_v2';
+const LOCAL_HISTORY_PREFIX = 'omnicalc_history_v1_';
 
 let nextIdCounter = 1;
 function genId(): string {
@@ -71,15 +82,15 @@ function loadSavedWorkspace(): {
   expressions: ExpressionItem[];
   theme: 'light' | 'dark';
   mode: WorkspaceMode;
+  angleMode: AngleMode;
+  piGrid: boolean;
 } {
+  const cookiePrefs = readPrefsCookie();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      return { expressions: createInitialExpressions(), theme: 'light', mode: 'calculator' };
-    }
-    const parsed = JSON.parse(raw);
+    const parsed = raw ? JSON.parse(raw) : null;
     const exprs: ExpressionItem[] =
-      Array.isArray(parsed.expressions) && parsed.expressions.length > 0
+      parsed && Array.isArray(parsed.expressions) && parsed.expressions.length > 0
         ? parsed.expressions.map((e: ExpressionItem) => ({
             ...e,
             id: genId(),
@@ -88,11 +99,40 @@ function loadSavedWorkspace(): {
             slider: e.slider ? { ...e.slider, playing: false } : undefined,
           }))
         : createInitialExpressions();
-    const theme = parsed.theme === 'dark' ? 'dark' : 'light';
-    const mode: WorkspaceMode = parsed.mode === 'studio' ? 'studio' : 'calculator';
-    return { expressions: exprs, theme, mode };
+    const theme: 'light' | 'dark' =
+      cookiePrefs.theme ?? (parsed?.theme === 'dark' ? 'dark' : 'light');
+    const mode: WorkspaceMode =
+      cookiePrefs.mode ?? (parsed?.mode === 'studio' ? 'studio' : 'calculator');
+    const angleMode: AngleMode = cookiePrefs.angleMode ?? 'rad';
+    const piGrid = typeof cookiePrefs.piGrid === 'boolean' ? cookiePrefs.piGrid : false;
+    return { expressions: exprs, theme, mode, angleMode, piGrid };
   } catch {
-    return { expressions: createInitialExpressions(), theme: 'light', mode: 'calculator' };
+    return {
+      expressions: createInitialExpressions(),
+      theme: cookiePrefs.theme ?? 'light',
+      mode: cookiePrefs.mode ?? 'calculator',
+      angleMode: cookiePrefs.angleMode ?? 'rad',
+      piGrid: typeof cookiePrefs.piGrid === 'boolean' ? cookiePrefs.piGrid : false,
+    };
+  }
+}
+
+function readLocalUserHistory(userKey: string): HistoryEntry[] {
+  try {
+    const raw = localStorage.getItem(`${LOCAL_HISTORY_PREFIX}${userKey}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as HistoryEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalUserHistory(userKey: string, items: HistoryEntry[]): void {
+  try {
+    localStorage.setItem(`${LOCAL_HISTORY_PREFIX}${userKey}`, JSON.stringify(items.slice(0, 150)));
+  } catch {
+    // ignore quota errors
   }
 }
 
@@ -106,11 +146,14 @@ export function App() {
   const [keypadOpen, setKeypadOpen] = useState(true);
   const [keypadTab, setKeypadTab] = useState<KeypadTab>('123');
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [stepsExprId, setStepsExprId] = useState<string | null>(null);
   const [backendOnline, setBackendOnline] = useState(true);
   const [serverCloudVision, setServerCloudVision] = useState(false);
   const [auth, setAuth] = useState<AuthStatus | null>(null);
+  const [historyItems, setHistoryItems] = useState<HistoryEntry[]>([]);
+  const [historyStorage, setHistoryStorage] = useState<string>('browser');
 
   const [viewport, setViewport] = useState<GraphViewport>(DEFAULT_VIEWPORT);
   const [graphSettings, setGraphSettings] = useState<GraphSettings>({
@@ -119,17 +162,25 @@ export function App() {
     showAxes: true,
     showAxisNumbers: true,
     showArrows: true,
-    piGrid: false,
+    piGrid: initial.piGrid,
     highContrast: false,
-    angleMode: 'rad',
+    angleMode: initial.angleMode,
   });
 
   const activeInputHandleRef = useRef<MathInputHandle | null>(null);
   const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
   const debounceTimersRef = useRef<Map<string, number>>(new Map());
 
-  // Persist workspace cleanly in localStorage
+  const activeUserKey = (auth?.profile?.email || auth?.user || 'local').toLowerCase();
+
+  // Persist workspace cleanly in localStorage + real browser cookies for instant theme/pref recall
   useEffect(() => {
+    writePrefsCookie({
+      theme,
+      mode,
+      angleMode: graphSettings.angleMode,
+      piGrid: graphSettings.piGrid,
+    });
     try {
       const compact = expressions.map(({ result: _r, loading: _l, ...rest }) => rest);
       localStorage.setItem(
@@ -139,9 +190,9 @@ export function App() {
     } catch {
       // ignore storage quota errors
     }
-  }, [expressions, theme, mode]);
+  }, [expressions, theme, mode, graphSettings.angleMode, graphSettings.piGrid]);
 
-  // Check private invite-only access status on mount
+  // Check private access & Google Sign-In status on mount
   useEffect(() => {
     let mounted = true;
     void checkAuthStatus().then((st) => {
@@ -152,9 +203,13 @@ export function App() {
     };
   }, []);
 
-  // Sync theme attribute on document root
+  // Sync theme attribute on document root + mobile browser status bar theme-color
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', theme === 'dark' ? '#0f1116' : '#ffffff');
+    }
   }, [theme]);
 
   // Poll backend health on startup & periodically
@@ -278,6 +333,102 @@ export function App() {
     return () => cancelAnimationFrame(rafId);
   }, [hasPlayingSlider]);
 
+  const isUnlocked = auth !== null && (!auth.protected || auth.authenticated);
+
+  const recordHistory = useCallback(
+    (
+      latex: string,
+      res: ComputeResult,
+      action: ComputeAction,
+      source: 'calculator' | 'graph' | 'photo'
+    ) => {
+      const trimmed = latex.trim();
+      if (!trimmed || !res.ok || !res.exactLatex) return;
+      const optimistic: HistoryEntry = {
+        id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        latex: trimmed,
+        exactLatex: res.exactLatex,
+        decimalLatex: res.decimalLatex ?? null,
+        kind: res.kind,
+        action,
+        source,
+        createdAt: Date.now(),
+      };
+      setHistoryItems((prev) => {
+        if (prev[0] && prev[0].latex === trimmed && prev[0].exactLatex === res.exactLatex) {
+          return prev;
+        }
+        const next = [optimistic, ...prev].slice(0, 150);
+        writeLocalUserHistory(activeUserKey, next);
+        return next;
+      });
+      void saveHistoryEntry({
+        latex: trimmed,
+        exactLatex: res.exactLatex,
+        decimalLatex: res.decimalLatex ?? null,
+        kind: res.kind,
+        action,
+        source,
+      }).then((saved) => {
+        if (!saved) return;
+        setHistoryItems((prev) => {
+          const next = prev.map((it) => (it.id === optimistic.id ? saved : it));
+          writeLocalUserHistory(activeUserKey, next);
+          return next;
+        });
+      });
+    },
+    [activeUserKey]
+  );
+
+  // Load per-user saved history & server preferences once authenticated / signed in
+  useEffect(() => {
+    if (!isUnlocked) return;
+    let active = true;
+    const localBackup = readLocalUserHistory(activeUserKey);
+    setHistoryItems(localBackup);
+
+    void fetchUserHistory().then(({ items, storage }) => {
+      if (!active) return;
+      setHistoryStorage(storage);
+      if (items.length > 0) {
+        setHistoryItems(items);
+        writeLocalUserHistory(activeUserKey, items);
+      }
+    });
+
+    void fetchUserPrefs().then((prefs) => {
+      if (!active) return;
+      if (prefs.theme === 'dark' || prefs.theme === 'light') {
+        setTheme(prefs.theme);
+      }
+      if (prefs.angleMode === 'rad' || prefs.angleMode === 'deg') {
+        setGraphSettings((s) => ({ ...s, angleMode: prefs.angleMode! }));
+      }
+      if (typeof prefs.piGrid === 'boolean') {
+        setGraphSettings((s) => ({ ...s, piGrid: prefs.piGrid! }));
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [isUnlocked, activeUserKey]);
+
+  // Sync user preferences to backend + HTTP cookie when signed in
+  useEffect(() => {
+    if (!isUnlocked) return;
+    const tid = window.setTimeout(() => {
+      void saveUserPrefs({
+        theme,
+        mode,
+        angleMode: graphSettings.angleMode,
+        piGrid: graphSettings.piGrid,
+      });
+    }, 450);
+    return () => window.clearTimeout(tid);
+  }, [isUnlocked, theme, mode, graphSettings.angleMode, graphSettings.piGrid]);
+
   const runComputeForExpr = useCallback(
     (id: string, latex: string, action: ComputeAction = 'auto', immediate = false) => {
       const existingTimer = debounceTimersRef.current.get(id);
@@ -313,6 +464,9 @@ export function App() {
           setExpressions((prev) =>
             prev.map((e) => (e.id === id ? { ...e, result: res, loading: false } : e))
           );
+          if (res.ok && res.exactLatex && trimmed.length >= 2) {
+            recordHistory(trimmed, res, action, mode === 'studio' ? 'graph' : 'calculator');
+          }
         } catch (err) {
           if (err instanceof DOMException && err.name === 'AbortError') return;
           setExpressions((prev) =>
@@ -328,10 +482,9 @@ export function App() {
         debounceTimersRef.current.set(id, tid);
       }
     },
-    [graphSettings.angleMode, paramsMap, backendOnline]
+    [graphSettings.angleMode, paramsMap, backendOnline, recordHistory, mode]
   );
 
-  const isUnlocked = auth !== null && (!auth.protected || auth.authenticated);
   useEffect(() => {
     if (!isUnlocked) return;
     for (const item of expressions) {
@@ -594,14 +747,32 @@ export function App() {
     return (
       <AccessGate
         requireEmail={auth.requireEmail}
-        onAuthenticated={(user) =>
-          setAuth({ ...auth, authenticated: true, user })
+        googleClientId={auth.googleClientId}
+        inviteCodeEnabled={auth.inviteCodeEnabled ?? true}
+        theme={theme}
+        onAuthenticated={(user, profile) =>
+          setAuth({ ...auth, authenticated: true, user, profile: profile ?? null })
         }
       />
     );
   }
 
   const showRail = mode === 'calculator' || graphRailOpen;
+
+  const handleLogout = async () => {
+    await logoutSession();
+    setHistoryOpen(false);
+    setAuth((prev) =>
+      prev
+        ? {
+            ...prev,
+            authenticated: !prev.protected,
+            user: null,
+            profile: null,
+          }
+        : prev
+    );
+  };
 
   return (
     <div className={`studio-shell studio-shell--${mode}`}>
@@ -611,11 +782,10 @@ export function App() {
         theme={theme}
         backendOnline={backendOnline}
         keypadOpen={keypadOpen}
-        protectedMode={auth.protected}
-        onLogout={async () => {
-          await logoutSession();
-          setAuth({ ...auth, authenticated: false, user: null });
-        }}
+        protectedMode={auth.protected || Boolean(auth.profile)}
+        userProfile={auth.profile ?? null}
+        historyCount={historyItems.length}
+        onLogout={handleLogout}
         onModeChange={(nextMode) => {
           setMode(nextMode);
           if (nextMode === 'studio') {
@@ -627,6 +797,7 @@ export function App() {
         onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
         onToggleKeypad={() => setKeypadOpen((v) => !v)}
         onOpenPhotoModal={() => setPhotoModalOpen(true)}
+        onOpenHistory={() => setHistoryOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onSelectExample={handleSelectExample}
       />
@@ -845,10 +1016,47 @@ export function App() {
         onClose={() => setPhotoModalOpen(false)}
         onAddToWorkspace={(latex, sol) => {
           const newId = handleAddExpression(latex, sol);
-          if (sol?.ok && sol.steps.length > 0) {
-            setStepsExprId(newId);
+          if (sol?.ok) {
+            recordHistory(latex, sol, 'auto', 'photo');
+            if (sol.steps.length > 0) {
+              setStepsExprId(newId);
+            }
           }
         }}
+      />
+
+      {/* Per-User Calculation & Photo Scan History Drawer */}
+      <HistoryDrawer
+        open={historyOpen}
+        items={historyItems}
+        storageKind={historyStorage}
+        profile={auth.profile ?? null}
+        googleClientId={auth.googleClientId}
+        theme={theme}
+        onClose={() => setHistoryOpen(false)}
+        onLoadItem={(item) => {
+          const newId = handleAddExpression(item.latex);
+          setFocusedId(newId);
+        }}
+        onDeleteItem={(id) => {
+          setHistoryItems((prev) => {
+            const next = prev.filter((it) => it.id !== id);
+            writeLocalUserHistory(activeUserKey, next);
+            return next;
+          });
+          void deleteHistoryEntry(id);
+        }}
+        onClearAll={() => {
+          setHistoryItems([]);
+          writeLocalUserHistory(activeUserKey, []);
+          void clearUserHistory();
+        }}
+        onGoogleSignedIn={(user: string, profile: UserProfile) => {
+          setAuth((prev) =>
+            prev ? { ...prev, authenticated: true, user, profile } : prev
+          );
+        }}
+        onLogout={handleLogout}
       />
 
       {/* Keyboard Shortcuts & Graphing Guide Modal */}

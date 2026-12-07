@@ -17,3 +17,7 @@ dist/
 *.log
 .env
 .env.local
+
+# Local per-user history SQLite database
+*.db
+*.db-journal

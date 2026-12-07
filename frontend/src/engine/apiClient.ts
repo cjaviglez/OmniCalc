@@ -27,11 +27,34 @@ export function setSavedVisionKey(key: string): void {
   }
 }
 
+export interface UserProfile {
+  sub: string;
+  email?: string | null;
+  name?: string | null;
+  picture?: string | null;
+  provider: string;
+}
+
 export interface AuthStatus {
   protected: boolean;
   authenticated: boolean;
   requireEmail: boolean;
+  googleEnabled?: boolean;
+  googleClientId?: string | null;
+  inviteCodeEnabled?: boolean;
   user?: string | null;
+  profile?: UserProfile | null;
+}
+
+export interface HistoryEntry {
+  id: string;
+  latex: string;
+  exactLatex?: string | null;
+  decimalLatex?: string | null;
+  kind?: string | null;
+  action?: string | null;
+  source?: string | null;
+  createdAt: number;
 }
 
 export async function checkAuthStatus(): Promise<AuthStatus> {
@@ -49,7 +72,7 @@ export async function checkAuthStatus(): Promise<AuthStatus> {
 export async function loginWithInvite(
   accessCode: string,
   email?: string
-): Promise<{ ok: boolean; user?: string; error?: string }> {
+): Promise<{ ok: boolean; user?: string; profile?: UserProfile; error?: string }> {
   try {
     const res = await fetch('/api/auth/login', {
       method: 'POST',
@@ -61,15 +84,125 @@ export async function loginWithInvite(
     if (!res.ok) {
       return { ok: false, error: data.error || data.detail || 'Invalid access code.' };
     }
-    return { ok: true, user: data.user };
+    return { ok: true, user: data.user, profile: data.profile };
   } catch {
     return { ok: false, error: 'Unable to reach authentication server.' };
+  }
+}
+
+export async function loginWithGoogle(
+  credential: string
+): Promise<{ ok: boolean; user?: string; profile?: UserProfile; error?: string }> {
+  try {
+    const res = await fetch('/api/auth/google', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ credential }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      return { ok: false, error: data.error || data.detail || 'Google sign-in failed.' };
+    }
+    return { ok: true, user: data.user, profile: data.profile };
+  } catch {
+    return { ok: false, error: 'Unable to verify Google account with server.' };
   }
 }
 
 export async function logoutSession(): Promise<void> {
   try {
     await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+  } catch {
+    // ignore
+  }
+}
+
+export async function fetchUserHistory(): Promise<{ items: HistoryEntry[]; storage: string }> {
+  try {
+    const res = await fetch('/api/history', { credentials: 'same-origin' });
+    if (!res.ok) return { items: [], storage: 'browser' };
+    const data = await res.json();
+    return {
+      items: Array.isArray(data.items) ? (data.items as HistoryEntry[]) : [],
+      storage: typeof data.storage === 'string' ? data.storage : 'sqlite',
+    };
+  } catch {
+    return { items: [], storage: 'browser' };
+  }
+}
+
+export async function saveHistoryEntry(entry: {
+  latex: string;
+  exactLatex?: string | null;
+  decimalLatex?: string | null;
+  kind?: string;
+  action?: string;
+  source?: string;
+}): Promise<HistoryEntry | null> {
+  try {
+    const res = await fetch('/api/history', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(entry),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data.item ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteHistoryEntry(id: string): Promise<void> {
+  try {
+    await fetch(`/api/history/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export async function clearUserHistory(): Promise<void> {
+  try {
+    await fetch('/api/history', { method: 'DELETE', credentials: 'same-origin' });
+  } catch {
+    // ignore
+  }
+}
+
+export async function fetchUserPrefs(): Promise<{
+  theme?: 'light' | 'dark';
+  angleMode?: AngleMode;
+  piGrid?: boolean;
+  mode?: 'calculator' | 'studio';
+}> {
+  try {
+    const res = await fetch('/api/prefs', { credentials: 'same-origin' });
+    if (!res.ok) return {};
+    const data = await res.json();
+    return data.prefs || {};
+  } catch {
+    return {};
+  }
+}
+
+export async function saveUserPrefs(prefs: {
+  theme?: 'light' | 'dark';
+  angleMode?: AngleMode;
+  piGrid?: boolean;
+  mode?: 'calculator' | 'studio';
+}): Promise<void> {
+  try {
+    await fetch('/api/prefs', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(prefs),
+    });
   } catch {
     // ignore
   }

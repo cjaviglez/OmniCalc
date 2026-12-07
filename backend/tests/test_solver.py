@@ -257,3 +257,76 @@ def test_improper_integral_and_statistics():
 
 
 
+
+def test_google_auth_super_protection_per_user_history_and_theme_cookie(monkeypatch, tmp_path):
+    import time
+    from app import auth as auth_mod
+
+    db_file = tmp_path / "test_users.db"
+    monkeypatch.setenv("OMNICALC_DB_PATH", str(db_file))
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-google-client-id.apps.googleusercontent.com")
+    monkeypatch.setenv("OMNICALC_ALLOWED_EMAILS", "alice@example.com,bob@example.com")
+    monkeypatch.delenv("OMNICALC_ACCESS_CODES", raising=False)
+
+    fake_tokens = {
+        "tok-alice": {
+            "aud": "test-google-client-id.apps.googleusercontent.com",
+            "email": "alice@example.com",
+            "email_verified": "true",
+            "name": "Alice",
+            "picture": "https://example.com/alice.png",
+            "exp": str(int(time.time()) + 3600),
+        },
+        "tok-bob": {
+            "aud": "test-google-client-id.apps.googleusercontent.com",
+            "email": "bob@example.com",
+            "email_verified": "true",
+            "name": "Bob",
+            "exp": str(int(time.time()) + 3600),
+        },
+        "tok-intruder": {
+            "aud": "test-google-client-id.apps.googleusercontent.com",
+            "email": "stranger@gmail.com",
+            "email_verified": "true",
+            "name": "Stranger",
+            "exp": str(int(time.time()) + 3600),
+        },
+    }
+    monkeypatch.setattr(auth_mod, "_fetch_google_tokeninfo", lambda tok: fake_tokens[tok])
+
+    alice = TestClient(app)
+    bob = TestClient(app)
+
+    # 1. Protected by Google Sign-In + allowlist: unauthenticated calls return 401
+    st = alice.get("/api/auth/status").json()
+    assert st["protected"] is True
+    assert st["googleEnabled"] is True
+    assert st["authenticated"] is False
+    assert alice.get("/api/history").status_code == 401
+
+    # 2. Unapproved Google email blocked with 403
+    bad = alice.post("/api/auth/google", json={"credential": "tok-intruder"})
+    assert bad.status_code == 403
+
+    # 3. Alice & Bob sign in with Google and receive isolated private histories
+    assert alice.post("/api/auth/google", json={"credential": "tok-alice"}).status_code == 200
+    assert bob.post("/api/auth/google", json={"credential": "tok-bob"}).status_code == 200
+
+    h_alice = alice.post(
+        "/api/history",
+        json={"latex": r"x^2 - 5x + 6 = 0", "exactLatex": r"x = 2,\quad x = 3", "source": "calculator"},
+    )
+    assert h_alice.status_code == 200
+    alice_item_id = h_alice.json()["item"]["id"]
+
+    # Bob cannot see or delete Alice's history
+    assert bob.get("/api/history").json()["items"] == []
+    assert bob.delete(f"/api/history/{alice_item_id}").json()["deleted"] is False
+    assert len(alice.get("/api/history").json()["items"]) == 1
+
+    # 4. Theme preference sets omnicalc_theme cookie and persists per user
+    pref_res = alice.post("/api/prefs", json={"theme": "dark", "piGrid": False})
+    assert pref_res.status_code == 200
+    assert pref_res.cookies.get("omnicalc_theme") == "dark"
+    assert alice.get("/api/prefs").json()["prefs"]["theme"] == "dark"
+    assert bob.get("/api/prefs").json()["prefs"] == {}

@@ -6,18 +6,40 @@ import hmac
 import json
 import os
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from collections import defaultdict
+from dataclasses import asdict, dataclass
 from typing import Dict, List, Optional, Set, Tuple
 
 from fastapi import HTTPException, Request, Response
 
 COOKIE_NAME = "omnicalc_session"
-SESSION_TTL_SECONDS = 7 * 24 * 3600  # 7 days
+SESSION_TTL_SECONDS = 30 * 24 * 3600  # 30 days
 
-# Simple in-memory sliding-window rate limiter per client IP
+# Sliding-window brute-force rate limiter per client IP
 _FAILED_ATTEMPTS: Dict[str, List[float]] = defaultdict(list)
 _RATE_WINDOW_SEC = 300
 _MAX_ATTEMPTS = 8
+
+
+@dataclass
+class AuthUser:
+    sub: str
+    email: Optional[str] = None
+    name: Optional[str] = None
+    picture: Optional[str] = None
+    provider: str = "local"  # "google" | "invite" | "local"
+
+    def storage_key(self) -> str:
+        raw = (self.email or self.sub or "local").strip().lower()
+        if raw in ("local", "invited-user", "api-key-user"):
+            return raw
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+    def to_dict(self) -> dict:
+        return asdict(self)
 
 
 def _get_access_codes() -> List[str]:
@@ -30,8 +52,34 @@ def _get_allowed_emails() -> Set[str]:
     return {e.strip().lower() for e in raw.split(",") if e.strip()}
 
 
-def is_protection_enabled() -> bool:
+def get_google_client_id() -> str:
+    return (
+        os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+        or os.environ.get("NEXT_PUBLIC_GOOGLE_CLIENT_ID", "").strip()
+        or os.environ.get("VITE_GOOGLE_CLIENT_ID", "").strip()
+    )
+
+
+def is_google_enabled() -> bool:
+    return bool(get_google_client_id())
+
+
+def is_google_required() -> bool:
+    flag = os.environ.get("OMNICALC_REQUIRE_GOOGLE", "").strip().lower() in ("1", "true", "yes", "on")
+    if flag and is_google_enabled():
+        return True
+    # If Google Client ID + allowed emails are set with no access codes, require Google Sign-In
+    if is_google_enabled() and len(_get_allowed_emails()) > 0 and len(_get_access_codes()) == 0:
+        return True
+    return False
+
+
+def is_invite_code_enabled() -> bool:
     return len(_get_access_codes()) > 0
+
+
+def is_protection_enabled() -> bool:
+    return is_invite_code_enabled() or is_google_required()
 
 
 def is_email_required() -> bool:
@@ -42,8 +90,7 @@ def _signing_key() -> bytes:
     explicit = os.environ.get("OMNICALC_ADMIN_SECRET", "").strip()
     if explicit:
         return explicit.encode("utf-8")
-    # Deterministic fallback derived from configured access codes so stateless serverless works with 1 env var
-    seed = "|".join(_get_access_codes()) + "::omnicalc-hmac-v1"
+    seed = "|".join(_get_access_codes()) + "|" + get_google_client_id() + "::omnicalc-hmac-v2"
     return hashlib.sha256(seed.encode("utf-8")).digest()
 
 
@@ -51,18 +98,35 @@ def _sign_payload(payload_b64: str) -> str:
     return hmac.new(_signing_key(), payload_b64.encode("ascii"), hashlib.sha256).hexdigest()
 
 
-def create_session_token(subject: str) -> str:
-    payload = {
-        "sub": subject,
-        "exp": int(time.time()) + SESSION_TTL_SECONDS,
-    }
+def create_session_token(subject: str, profile: Optional[AuthUser] = None) -> str:
+    now = int(time.time())
+    if profile is not None:
+        payload = {
+            "sub": profile.sub,
+            "email": profile.email,
+            "name": profile.name,
+            "picture": profile.picture,
+            "provider": profile.provider,
+            "iat": now,
+            "exp": now + SESSION_TTL_SECONDS,
+        }
+    else:
+        payload = {
+            "sub": subject,
+            "email": subject if "@" in subject else None,
+            "name": None,
+            "picture": None,
+            "provider": "invite",
+            "iat": now,
+            "exp": now + SESSION_TTL_SECONDS,
+        }
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     b64 = base64.urlsafe_b64encode(raw).decode("ascii")
     sig = _sign_payload(b64)
     return f"{b64}.{sig}"
 
 
-def verify_session_token(token: Optional[str]) -> Optional[str]:
+def verify_session_profile(token: Optional[str]) -> Optional[AuthUser]:
     if not token or "." not in token:
         return None
     parts = token.split(".", 1)
@@ -76,9 +140,21 @@ def verify_session_token(token: Optional[str]) -> Optional[str]:
         data = json.loads(base64.urlsafe_b64decode(b64.encode("ascii")).decode("utf-8"))
         if int(data.get("exp", 0)) < int(time.time()):
             return None
-        return str(data.get("sub") or "invited-user")
+        sub = str(data.get("sub") or "invited-user")
+        return AuthUser(
+            sub=sub,
+            email=data.get("email"),
+            name=data.get("name"),
+            picture=data.get("picture"),
+            provider=str(data.get("provider") or "invite"),
+        )
     except Exception:
         return None
+
+
+def verify_session_token(token: Optional[str]) -> Optional[str]:
+    profile = verify_session_profile(token)
+    return profile.sub if profile else None
 
 
 def _client_ip(request: Request) -> str:
@@ -112,7 +188,9 @@ def verify_credentials(
     Validate invite code and optional email allowlist using constant-time comparison.
     Returns (ok, subject, error_message).
     """
-    if not is_protection_enabled():
+    if not is_invite_code_enabled():
+        if is_google_required():
+            return False, "", "Google Sign-In is required to access this workspace."
         return True, "local", ""
 
     ip = _client_ip(request)
@@ -138,8 +216,83 @@ def verify_credentials(
     return True, subject, ""
 
 
-def set_session_cookie(response: Response, request: Request, subject: str) -> None:
-    token = create_session_token(subject)
+def _fetch_google_tokeninfo(id_token: str) -> dict:
+    """Verify a Google Identity Services ID token via Google's official tokeninfo endpoint."""
+    url = "https://oauth2.googleapis.com/tokeninfo?" + urllib.parse.urlencode({"id_token": id_token})
+    req = urllib.request.Request(url, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="ignore")[:200]
+        raise ValueError(f"Google token verification failed (HTTP {exc.code}): {detail}") from exc
+
+
+def verify_google_id_token(
+    request: Request,
+    credential: str,
+) -> Tuple[bool, Optional[AuthUser], str]:
+    """
+    Verify Google Sign-In ID token, enforce audience/expiry/email_verified, and check optional email allowlist.
+    """
+    client_id = get_google_client_id()
+    if not client_id:
+        return False, None, "Google Sign-In is not configured on the server (set GOOGLE_CLIENT_ID)."
+
+    ip = _client_ip(request)
+    _check_rate_limit(ip)
+
+    token = (credential or "").strip()
+    if not token:
+        _record_failure(ip)
+        return False, None, "Missing Google credential token."
+
+    try:
+        info = _fetch_google_tokeninfo(token)
+    except Exception as exc:
+        _record_failure(ip)
+        return False, None, str(exc)
+
+    aud = str(info.get("aud") or "").strip()
+    if not hmac.compare_digest(aud, client_id):
+        _record_failure(ip)
+        return False, None, "Google token audience mismatch."
+
+    email_verified = str(info.get("email_verified") or "").lower() == "true"
+    email = str(info.get("email") or "").strip().lower()
+    if not email or not email_verified:
+        _record_failure(ip)
+        return False, None, "Your Google account must have a verified email address."
+
+    exp = int(info.get("exp") or 0)
+    if exp and exp < int(time.time()):
+        _record_failure(ip)
+        return False, None, "Google sign-in token expired. Please try again."
+
+    # Super Protection: enforce explicit email allowlist when configured
+    allowed_emails = _get_allowed_emails()
+    if allowed_emails and email not in allowed_emails:
+        _record_failure(ip)
+        return False, None, f"{email} is not on the approved access list for this OmniCalc workspace."
+
+    _FAILED_ATTEMPTS.pop(ip, None)
+    user = AuthUser(
+        sub=email,
+        email=email,
+        name=str(info.get("name") or email.split("@")[0]),
+        picture=str(info.get("picture") or "") or None,
+        provider="google",
+    )
+    return True, user, ""
+
+
+def set_session_cookie(
+    response: Response,
+    request: Request,
+    subject: str,
+    profile: Optional[AuthUser] = None,
+) -> None:
+    token = create_session_token(subject, profile=profile)
     is_https = (
         request.url.scheme == "https"
         or request.headers.get("x-forwarded-proto", "").lower() == "https"
@@ -159,31 +312,48 @@ def clear_session_cookie(response: Response) -> None:
     response.delete_cookie(key=COOKIE_NAME, path="/")
 
 
-def get_authenticated_user(request: Request) -> Optional[str]:
-    if not is_protection_enabled():
-        return "local"
-
-    # 1. Check HttpOnly signed session cookie
+def get_session_profile(request: Request) -> Optional[AuthUser]:
+    """Return the signed-in user profile if a valid session cookie exists (even in open mode)."""
     cookie_token = request.cookies.get(COOKIE_NAME)
-    user = verify_session_token(cookie_token)
-    if user:
-        return user
+    profile = verify_session_profile(cookie_token)
+    if profile:
+        return profile
 
-    # 2. Optional direct header check for programmatic API access
     hdr_code = (request.headers.get("x-access-code") or "").strip()
-    if hdr_code and not is_email_required():
+    if hdr_code and is_invite_code_enabled() and not is_email_required():
         if any(hmac.compare_digest(hdr_code, vc) for vc in _get_access_codes()):
-            return "api-key-user"
-
+            return AuthUser(sub="api-key-user", provider="invite")
     return None
 
 
+def get_authenticated_user(request: Request) -> Optional[str]:
+    profile = get_session_profile(request)
+    if profile:
+        return profile.sub
+    if not is_protection_enabled():
+        return "local"
+    return None
+
+
+def get_effective_user(request: Request) -> AuthUser:
+    """Return authenticated AuthUser for history/prefs storage (or local profile when open)."""
+    profile = get_session_profile(request)
+    if profile:
+        return profile
+    if not is_protection_enabled():
+        return AuthUser(sub="local", provider="local")
+    raise HTTPException(
+        status_code=401,
+        detail="Authentication required. Please sign in to continue.",
+    )
+
+
 def require_access(request: Request) -> str:
-    """FastAPI dependency enforcing invite-only private access on all compute/OCR routes."""
+    """FastAPI dependency enforcing private access protection on all compute/OCR/history routes."""
     user = get_authenticated_user(request)
     if not user:
         raise HTTPException(
             status_code=401,
-            detail="Private access required. Please sign in with your invite code.",
+            detail="Private access required. Please sign in to continue.",
         )
     return user
