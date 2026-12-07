@@ -38,7 +38,7 @@ export const EXAMPLE_PRESETS: ExamplePreset[] = [
   {
     id: 'wave-sliders',
     title: 'Animated Wave Sliders',
-    category: 'Graphing Studio',
+    category: 'Graph Lab',
     description: 'Dynamic parameters a, b, c with live animation',
     expressions: [
       { latex: 'y = a\\sin\\left(bx + c\\right)' },

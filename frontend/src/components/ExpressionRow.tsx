@@ -397,7 +397,7 @@ export const ExpressionRow: React.FC<ExpressionRowProps> = ({
                     onClick={() => onOpenInGraph(item.id)}
                   >
                     <LineChart size={12} />
-                    <span>Studio</span>
+                    <span>Graph Lab</span>
                   </button>
                 )}
                 {chipActions.map((act) => (

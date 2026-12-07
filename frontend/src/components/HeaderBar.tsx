@@ -58,7 +58,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           </div>
           <div className="brand-text">
             <h1>OmniCalc</h1>
-            <span>CAS · Steps · Graph</span>
+            <span>CAS · Steps · Graph Lab</span>
           </div>
         </div>
 
@@ -133,11 +133,11 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           type="button"
           id="mode-studio-btn"
           className={`mode-btn ${mode === 'studio' ? 'is-active' : ''}`}
-          title="Interactive Graphing Studio (Alt+2)"
+          title="Interactive Graph Lab (Alt+2)"
           onClick={() => onModeChange('studio')}
         >
           <LineChart size={14} />
-          <span>Studio</span>
+          <span>Graph Lab</span>
         </button>
       </nav>
 

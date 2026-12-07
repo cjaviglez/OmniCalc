@@ -16,7 +16,7 @@ const KEYBOARD_SHORTCUTS = [
   { keys: 'pi / inf / theta', desc: 'π, ∞, θ symbols' },
   { keys: '<=  >=  !=', desc: 'Inequalities (≤, ≥, ≠)' },
   { keys: 'Alt + K', desc: 'Show / Hide on-screen Math Keypad' },
-  { keys: 'Alt + 1 / 2', desc: 'Toggle Calculator / Studio' },
+  { keys: 'Alt + 1 / 2', desc: 'Toggle Calculator / Graph Lab' },
   { keys: 'Ctrl + V (in Scanner)', desc: 'Paste screenshot directly into Photo Math Scanner' },
 ];
 
@@ -38,7 +38,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose })
         <header className="photo-modal-header">
           <div className="photo-modal-title">
             <Keyboard size={18} />
-            <h2>Shortcuts &amp; Graphing Guide</h2>
+            <h2>Shortcuts &amp; Graph Lab Guide</h2>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} title="Close">
             <X size={18} />
@@ -59,7 +59,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose })
           </section>
 
           <section>
-            <span className="steps-section-label">Graphing Studio Syntax</span>
+            <span className="steps-section-label">Graph Lab Syntax</span>
             <div className="shortcuts-table">
               {GRAPH_SYNTAX.map((row) => (
                 <div key={row.expr} className="shortcut-row">
