@@ -36,15 +36,49 @@ def _safe_float(expr: sp.Basic) -> Optional[float]:
 
 
 def _clean_logs(expr: sp.Basic) -> sp.Basic:
-    """Turn log(4194304) into 22*log(2) while keeping symbolic logs readable."""
+    """Turn log(4194304) into 22*log(2) while keeping ln(6) and ln(6x) clean and textbook-readable."""
     if not isinstance(expr, sp.Basic) or not expr.has(sp.log):
         return expr
+
+    # Recombine split c*log(k) + c*log(x) -> c*log(k*x) inside Add expressions
+    def _recombine_log_pair(node: sp.Expr) -> sp.Expr:
+        if not isinstance(node, sp.Add):
+            return node
+        terms = list(node.args)
+        used = [False] * len(terms)
+        out: list[sp.Expr] = []
+        for i, ti in enumerate(terms):
+            if used[i]:
+                continue
+            coeff_i, log_i = ti.as_independent(sp.log, as_Add=False)
+            if isinstance(log_i, sp.log):
+                merged = False
+                for j in range(i + 1, len(terms)):
+                    if used[j]:
+                        continue
+                    coeff_j, log_j = terms[j].as_independent(sp.log, as_Add=False)
+                    if isinstance(log_j, sp.log) and sp.simplify(coeff_i - coeff_j) == 0:
+                        a1, a2 = log_i.args[0], log_j.args[0]
+                        if (a1.is_number and not a2.is_number) or (a2.is_number and not a1.is_number):
+                            used[i] = True
+                            used[j] = True
+                            out.append(coeff_i * sp.log(a1 * a2, evaluate=False))
+                            merged = True
+                            break
+                if merged:
+                    continue
+            used[i] = True
+            out.append(ti)
+        return sp.Add(*out)
+
+    expr = expr.replace(lambda n: isinstance(n, sp.Add), _recombine_log_pair)
 
     def _expand_int_log(node: sp.log) -> sp.Expr:
         arg = node.args[0]
         if isinstance(arg, sp.Integer) and arg > 1 and int(arg) < 10**12:
             factors = sp.factorint(int(arg))
-            if len(factors) <= 3:
+            # Only expand when there is a power >= 2 (e.g. log(4194304) -> 22*log(2), log(8) -> 3*log(2))
+            if any(exp >= 2 for exp in factors.values()) and len(factors) <= 3:
                 return sp.Add(*[sp.Integer(exp) * sp.log(sp.Integer(p)) for p, exp in sorted(factors.items())])
         return node
 
@@ -262,8 +296,8 @@ def solve_request(req: ComputeRequest) -> ComputeResponse:
             if isinstance(antideriv, sp.Integral):
                 exact_tex = _tex(antideriv)
             else:
-                # Keep readable factored/together form instead of expanding log(6)^8 -> log(1679616)
-                cand = sp.factor(antideriv) if not antideriv.has(sp.log) else sp.together(antideriv)
+                # Keep readable textbook form: don't force sp.together() on log integrals (keeps x^8*ln(6x)/8 - x^8/64 clean)
+                cand = sp.factor(antideriv) if not antideriv.has(sp.log) else antideriv
                 exact_tex = f"{_tex(cand)} + C"
             if req.includeSteps:
                 steps = steps_for_integral(integrand, var, antideriv)

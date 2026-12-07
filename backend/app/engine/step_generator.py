@@ -24,13 +24,46 @@ from app.schemas import SolutionStep
 
 def _ltx(expr: sp.Basic) -> str:
     if isinstance(expr, sp.Basic) and expr.has(sp.log):
+        def _recombine_log_pair(node: sp.Expr) -> sp.Expr:
+            if not isinstance(node, sp.Add):
+                return node
+            terms = list(node.args)
+            used = [False] * len(terms)
+            out: list[sp.Expr] = []
+            for i, ti in enumerate(terms):
+                if used[i]:
+                    continue
+                coeff_i, log_i = ti.as_independent(sp.log, as_Add=False)
+                if isinstance(log_i, sp.log):
+                    merged = False
+                    for j in range(i + 1, len(terms)):
+                        if used[j]:
+                            continue
+                        coeff_j, log_j = terms[j].as_independent(sp.log, as_Add=False)
+                        if isinstance(log_j, sp.log) and sp.simplify(coeff_i - coeff_j) == 0:
+                            a1, a2 = log_i.args[0], log_j.args[0]
+                            if (a1.is_number and not a2.is_number) or (a2.is_number and not a1.is_number):
+                                used[i] = True
+                                used[j] = True
+                                out.append(coeff_i * sp.log(a1 * a2, evaluate=False))
+                                merged = True
+                                break
+                    if merged:
+                        continue
+                used[i] = True
+                out.append(ti)
+            return sp.Add(*out)
+
+        expr = expr.replace(lambda n: isinstance(n, sp.Add), _recombine_log_pair)
+
         def _expand_int_log(node: sp.log) -> sp.Expr:
             arg = node.args[0]
             if isinstance(arg, sp.Integer) and arg > 1 and int(arg) < 10**12:
                 factors = sp.factorint(int(arg))
-                if len(factors) <= 3:
+                if any(exp >= 2 for exp in factors.values()) and len(factors) <= 3:
                     return sp.Add(*[sp.Integer(exp) * sp.log(sp.Integer(p)) for p, exp in sorted(factors.items())])
             return node
+
         expr = expr.replace(lambda n: isinstance(n, sp.log), _expand_int_log)
     return sp.latex(expr, ln_notation=True)
 
@@ -601,11 +634,56 @@ def steps_for_integral(
             )
         )
 
+    # Clean textbook LIATE Integration by Parts for P(x) * ln(a*x) (e.g. x^7 * ln(6x))
+    used_direct_ibp = False
     try:
-        rule_tree = integral_steps(integrand, var)
-        _walk_integral_rule(rule_tree, steps)
+        log_nodes = [n for n in integrand.atoms(sp.log) if n.has(var)]
+        if len(log_nodes) == 1:
+            log_node = log_nodes[0]
+            log_arg = log_node.args[0]
+            other = sp.simplify(integrand / log_node)
+            # Check if log_arg is a*x (linear monomial) and other is a polynomial in var
+            ratio_k = sp.simplify(log_arg / var)
+            if not ratio_k.has(var) and other.is_polynomial(var):
+                v_fn = sp.integrate(other, var)
+                du = sp.diff(log_node, var)  # 1/x
+                v_du = sp.simplify(v_fn * du)
+                rem_int = sp.integrate(v_du, var)
+                steps.append(
+                    SolutionStep(
+                        title="Apply Integration by Parts (LIATE)",
+                        rule="Integration by Parts",
+                        latex=(
+                            f"u = {_ltx(log_node)} \\implies du = {_ltx(du)}\\,d{_ltx(var)},\\quad "
+                            f"dv = {_ltx(other)}\\,d{_ltx(var)} \\implies v = {_ltx(v_fn)}"
+                        ),
+                        detail="Choose u as the logarithmic term (LIATE) and dv as the polynomial term.",
+                    )
+                )
+                steps.append(
+                    SolutionStep(
+                        title="Substitute into ∫ u dv = u·v − ∫ v du",
+                        rule="Parts Formula",
+                        latex=f"{_ltx(v_fn * log_node)} - \\int {_ltx(v_du)}\\,d{_ltx(var)}",
+                    )
+                )
+                steps.append(
+                    SolutionStep(
+                        title="Evaluate the remaining polynomial integral",
+                        rule="Power Rule",
+                        latex=f"\\int {_ltx(v_du)}\\,d{_ltx(var)} = {_ltx(rem_int)}",
+                    )
+                )
+                used_direct_ibp = True
     except Exception:
-        pass
+        used_direct_ibp = False
+
+    if not used_direct_ibp:
+        try:
+            rule_tree = integral_steps(integrand, var)
+            _walk_integral_rule(rule_tree, steps)
+        except Exception:
+            pass
 
     if antideriv is not None and not isinstance(antideriv, sp.Integral):
         if lower is None or upper is None:
