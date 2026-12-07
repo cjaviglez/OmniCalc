@@ -366,7 +366,7 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
         }}
       />
 
-      {/* Desmos-style floating right-side controls */}
+      {/* Floating right-side Graph Lab controls */}
       <div className="graph-controls-stack">
         <button
           type="button"
@@ -376,6 +376,21 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
           onClick={() => setSettingsOpen((v) => !v)}
         >
           <Wrench size={16} />
+        </button>
+
+        <button
+          type="button"
+          id="graph-axis-scale-btn"
+          className={`graph-ctrl-btn graph-ctrl-btn--text ${settings.piGrid ? 'is-active' : ''}`}
+          title={
+            settings.piGrid
+              ? 'X-Axis: π Radians (click for regular 1, 2, 3 coordinates)'
+              : 'X-Axis: Regular 1, 2, 3 (click for π Radians)'
+          }
+          aria-label="Toggle X-Axis between regular numbers and π radians"
+          onClick={() => onSettingsChange({ piGrid: !settings.piGrid })}
+        >
+          {settings.piGrid ? 'π' : '123'}
         </button>
 
         <div className="graph-zoom-group">
@@ -427,7 +442,7 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
         </button>
       </div>
 
-      {/* Desmos Wrench Graph Settings Popover */}
+      {/* Wrench Graph Settings Popover */}
       {settingsOpen && (
         <div className="graph-settings-popover">
           <div className="gsp-header">
@@ -477,19 +492,33 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
             <label className="gsp-check">
               <input
                 type="checkbox"
-                checked={settings.piGrid}
-                onChange={(e) => onSettingsChange({ piGrid: e.target.checked })}
-              />
-              <span>π Radian Ticks</span>
-            </label>
-            <label className="gsp-check">
-              <input
-                type="checkbox"
                 checked={settings.highContrast}
                 onChange={(e) => onSettingsChange({ highContrast: e.target.checked })}
               />
               <span>Projector Mode</span>
             </label>
+          </div>
+
+          <div className="gsp-bounds">
+            <span className="gsp-sublabel">X-Axis Scale</span>
+            <div className="gsp-angle-row">
+              <button
+                type="button"
+                id="gsp-xaxis-regular-btn"
+                className={`gsp-seg ${!settings.piGrid ? 'is-active' : ''}`}
+                onClick={() => onSettingsChange({ piGrid: false })}
+              >
+                1, 2, 3
+              </button>
+              <button
+                type="button"
+                id="gsp-xaxis-pi-btn"
+                className={`gsp-seg ${settings.piGrid ? 'is-active' : ''}`}
+                onClick={() => onSettingsChange({ piGrid: true })}
+              >
+                π (Radians)
+              </button>
+            </div>
           </div>
 
           <div className="gsp-bounds">
@@ -536,21 +565,24 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
             </div>
           </div>
 
-          <div className="gsp-angle-row">
-            <button
-              type="button"
-              className={`gsp-seg ${settings.angleMode === 'rad' ? 'is-active' : ''}`}
-              onClick={() => onSettingsChange({ angleMode: 'rad' })}
-            >
-              Radians
-            </button>
-            <button
-              type="button"
-              className={`gsp-seg ${settings.angleMode === 'deg' ? 'is-active' : ''}`}
-              onClick={() => onSettingsChange({ angleMode: 'deg' })}
-            >
-              Degrees
-            </button>
+          <div className="gsp-bounds">
+            <span className="gsp-sublabel">Trig Angle Mode</span>
+            <div className="gsp-angle-row">
+              <button
+                type="button"
+                className={`gsp-seg ${settings.angleMode === 'rad' ? 'is-active' : ''}`}
+                onClick={() => onSettingsChange({ angleMode: 'rad' })}
+              >
+                Radians
+              </button>
+              <button
+                type="button"
+                className={`gsp-seg ${settings.angleMode === 'deg' ? 'is-active' : ''}`}
+                onClick={() => onSettingsChange({ angleMode: 'deg' })}
+              >
+                Degrees
+              </button>
+            </div>
           </div>
         </div>
       )}

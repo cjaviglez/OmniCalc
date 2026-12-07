@@ -129,7 +129,7 @@ function drawGridAndAxes(ctx: CanvasRenderingContext2D, opts: RenderOptions): vo
   const ySpan = vp.yMax - vp.yMin;
   const xStep = settings.piGrid
     ? nicePiStep(xSpan, Math.max(4, width / 95))
-    : niceStep(xSpan, Math.max(4, width / 95));
+    : niceStep(xSpan, Math.max(4, width / 68));
   const yStep = niceStep(ySpan, Math.max(4, height / 85));
 
   const minorDivs = settings.piGrid ? 4 : 5;

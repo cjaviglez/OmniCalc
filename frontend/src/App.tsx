@@ -118,7 +118,7 @@ export function App() {
     showAxes: true,
     showAxisNumbers: true,
     showArrows: true,
-    piGrid: true,
+    piGrid: false,
     highContrast: false,
     angleMode: 'rad',
   });
