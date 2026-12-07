@@ -405,24 +405,51 @@ export const PhotoSolverModal: React.FC<PhotoSolverModalProps> = ({
                 </>
               ) : (
                 <>
-                  <strong>AI Vision Boost (Best for screenshots with instructions, integrals &amp; handwriting):</strong>{' '}
-                  Paste a free <strong>Gemini</strong> (<code>AIza…</code>), <strong>Groq</strong> (<code>gsk_…</code>),{' '}
-                  <strong>OpenRouter</strong> (<code>sk-or-…</code>), or <strong>OpenAI</strong> (<code>sk-…</code>) key —
-                  stored only in your browser.
+                  <strong>AI Vision Boost:</strong> Paste an API key from{' '}
+                  <a
+                    href="https://aistudio.google.com/apikey"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ color: 'var(--accent)', fontWeight: 600 }}
+                  >
+                    Google AI Studio (free Gemini key)
+                  </a>{' '}
+                  (<code>AIza…</code>), <strong>Groq</strong> (<code>gsk_…</code>), <strong>OpenRouter</strong> (
+                  <code>sk-or-…</code>), or <strong>OpenAI</strong> (<code>sk-…</code>). Stored only in your browser.
                 </>
               )}
             </div>
             <div className="vision-settings-form">
               <input
-                type="password"
+                type="text"
+                name="omnicalc_api_token_field"
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                data-bwignore="true"
+                data-lpignore="true"
+                data-1p-ignore="true"
                 className="vision-key-input"
-                placeholder="AIza… / gsk_… / sk-or-… / sk-…"
+                placeholder="Paste AIza… / gsk_… / sk-…"
                 value={visionKeyDraft}
                 onChange={(e) => setVisionKeyDraft(e.target.value)}
               />
               <button type="button" className="primary-btn primary-btn--sm" onClick={handleSaveVisionKey}>
                 Save &amp; Re-scan
               </button>
+              {hasLocalVisionKey && (
+                <button
+                  type="button"
+                  className="secondary-btn secondary-btn--sm"
+                  onClick={() => {
+                    setVisionKeyDraft('');
+                    setSavedVisionKey('');
+                  }}
+                >
+                  Clear
+                </button>
+              )}
             </div>
           </div>
         )}
