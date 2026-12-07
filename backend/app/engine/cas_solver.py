@@ -99,7 +99,39 @@ def _clean_logs(expr: sp.Basic) -> sp.Basic:
 
 
 def _tex(expr: sp.Basic) -> str:
-    return sp.latex(_clean_logs(expr), ln_notation=True)
+    return sp.latex(_clean_logs(expr), ln_notation=True, inv_trig_style="full")
+
+
+def _polish_antideriv(antideriv: sp.Expr) -> sp.Expr:
+    """Keep antiderivatives in clean textbook form (tan instead of sin/cos, no double-negatives, intact logs)."""
+    cand = antideriv
+    if cand.has(sp.sin) and cand.has(sp.cos) and not cand.has(sp.log):
+        try:
+            trig_clean = sp.trigsimp(cand)
+            if trig_clean.has(sp.tan) or trig_clean.has(sp.sec) or trig_clean.has(sp.cot):
+                cand = trig_clean
+        except Exception:
+            pass
+    if not cand.has(sp.log):
+        try:
+            factored = sp.factor(cand)
+            # Only adopt factored form if it extracts a symbolic factor (e.g. e^{3x}, x, cos(x)),
+            # not if it merely merges mixed terms like x^3/3 + sin(x) -> (x^3 + 3*sin(x))/3
+            if isinstance(factored, sp.Mul):
+                has_sym_factor = any(not a.is_number and not isinstance(a, sp.Add) for a in factored.args)
+                if has_sym_factor or not isinstance(cand, sp.Add):
+                    # Clean leading double-negative like -((-sin(x) + cos(x))*exp(x))/2 -> (sin(x) - cos(x))*exp(x)/2
+                    if any(a.is_number and a < 0 for a in factored.args):
+                        add_args = [a for a in factored.args if isinstance(a, sp.Add)]
+                        if len(add_args) == 1:
+                            neg_add = sp.expand(-add_args[0])
+                            if not str(neg_add).startswith("-"):
+                                other = sp.Mul(*[(-a if (a.is_number and a < 0) else a) for a in factored.args if a is not add_args[0]])
+                                factored = other * neg_add
+                    cand = factored
+        except Exception:
+            pass
+    return cand
 
 
 def _format_decimal(expr: sp.Basic) -> Tuple[Optional[str], Optional[float]]:
@@ -309,11 +341,10 @@ def solve_request(req: ComputeRequest) -> ComputeResponse:
             if isinstance(antideriv, sp.Integral):
                 exact_tex = _tex(antideriv)
             else:
-                # Keep readable textbook form: don't force sp.together() on log integrals (keeps x^8*ln(6x)/8 - x^8/64 clean)
-                cand = sp.factor(antideriv) if not antideriv.has(sp.log) else antideriv
+                cand = _polish_antideriv(antideriv)
                 exact_tex = f"{_tex(cand)} + C"
             if req.includeSteps:
-                steps = steps_for_integral(integrand, var, antideriv)
+                steps = steps_for_integral(integrand, var, antideriv if antideriv.has(sp.log) else _polish_antideriv(antideriv))
             return ComputeResponse(
                 ok=True,
                 kind="indefinite_integral",
@@ -545,16 +576,35 @@ def solve_request(req: ComputeRequest) -> ComputeResponse:
             # General equation to solve
             target_var = _pick_variable(eq, req.variable)
             eq_sub = _apply_parameters(eq, req.parameters, exclude={target_var.name})
-            sols = sp.solve(eq_sub, target_var)
+            if eq_sub.has(sp.Abs):
+                real_var = sp.Symbol(target_var.name, real=True)
+                sols = sp.solve(eq_sub.subs(target_var, real_var), real_var)
+            else:
+                sols = sp.solve(eq_sub, target_var)
             if not isinstance(sols, list):
                 sols = [sols]
+
+            # For real exponential/log equations (e.g. e^{2x} = 7), prefer real solutions over + i*pi branches
+            if sols and (eq_sub.has(sp.exp) or eq_sub.has(sp.log)):
+                real_sols = []
+                for s in sols:
+                    try:
+                        cval = complex(sp.N(s, 15))
+                        if abs(cval.imag) < 1e-10:
+                            real_sols.append(s)
+                    except Exception:
+                        if s.is_real is not False:
+                            real_sols.append(s)
+                if real_sols:
+                    sols = real_sols
+
             if sols:
-                exact_tex = ",\\quad ".join(f"{sp.latex(target_var)} = {sp.latex(s)}" for s in sols)
+                exact_tex = ",\\quad ".join(f"{_tex(target_var)} = {_tex(s)}" for s in sols)
                 dec_parts = []
                 for s in sols:
                     d, fval = _format_decimal(s)
                     if d:
-                        dec_parts.append(f"{sp.latex(target_var)} \\approx {d}")
+                        dec_parts.append(f"{_tex(target_var)} \\approx {d}")
                     if fval is not None:
                         graph_hints.append(GraphHint(type="point", x=fval, y=0.0, label=f"({d}, 0)"))
                 dec_tex = ",\\quad ".join(dec_parts) if dec_parts else None
@@ -611,10 +661,10 @@ def _handle_expression_action(
                 SolutionStep(
                     title="Evaluate the expression",
                     rule="Exact Arithmetic",
-                    latex=f"{sp.latex(expr_sub)} = {sp.latex(exact)}",
+                    latex=f"{_tex(expr_sub)} = {_tex(exact)}",
                 )
             )
-            if dec and dec != sp.latex(exact):
+            if dec and dec != _tex(exact):
                 steps.append(
                     SolutionStep(
                         title="Decimal approximation",
@@ -626,7 +676,7 @@ def _handle_expression_action(
             ok=True,
             kind="numeric",
             inputLatex=req.latex,
-            exactLatex=sp.latex(exact),
+            exactLatex=_tex(exact),
             decimalLatex=dec,
             numericValue=num,
             actions=["evaluate", "simplify"],
@@ -642,7 +692,7 @@ def _handle_expression_action(
             ok=True,
             kind="derivative",
             inputLatex=req.latex,
-            exactLatex=sp.latex(res),
+            exactLatex=_tex(res),
             decimalLatex=dec,
             numericValue=num,
             actions=["simplify", "factor", "expand", "integrate"],
@@ -651,8 +701,9 @@ def _handle_expression_action(
 
     if action == "integrate":
         antideriv = sp.integrate(expr_sub, var)
-        exact_tex = sp.latex(antideriv) if isinstance(antideriv, sp.Integral) else f"{sp.latex(sp.simplify(antideriv))} + C"
-        steps = steps_for_integral(expr_sub, var, antideriv) if req.includeSteps else []
+        polished = antideriv if isinstance(antideriv, sp.Integral) else _polish_antideriv(antideriv)
+        exact_tex = _tex(polished) if isinstance(antideriv, sp.Integral) else f"{_tex(polished)} + C"
+        steps = steps_for_integral(expr_sub, var, antideriv if antideriv.has(sp.log) else polished) if req.includeSteps else []
         return ComputeResponse(
             ok=True,
             kind="indefinite_integral",

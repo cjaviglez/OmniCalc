@@ -78,7 +78,7 @@ def _ltx(expr: sp.Basic) -> str:
             return node
 
         expr = expr.replace(lambda n: isinstance(n, sp.log), _expand_int_log)
-    return sp.latex(expr, ln_notation=True)
+    return sp.latex(expr, ln_notation=True, inv_trig_style="full")
 
 
 def steps_for_equation(eq: sp.Eq, var: sp.Symbol, solutions: List[sp.Expr]) -> List[SolutionStep]:
@@ -459,6 +459,12 @@ def steps_for_derivative(expr: sp.Expr, var: sp.Symbol, order: int = 1) -> tuple
             )
         current = _diff_steps_recursive(current, var, steps)
         simplified = sp.simplify(current)
+        try:
+            num, den = sp.fraction(sp.together(simplified))
+            if den != 1 and num.is_polynomial(var) and den.is_polynomial(var):
+                simplified = sp.expand(num) / sp.factor(den)
+        except Exception:
+            pass
         if simplified != current:
             steps.append(
                 SolutionStep(

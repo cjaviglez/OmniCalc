@@ -164,6 +164,13 @@ def _substitute_constants_and_degrees(
     if subs_map:
         expr = expr.subs(subs_map)
 
+    # Normalize unevaluated 2-arg log(arg, E) produced by ANTLR parse_latex('\ln(...)') -> canonical log(arg)
+    if expr.has(sp.log):
+        expr = expr.replace(
+            lambda n: isinstance(n, sp.log) and len(n.args) == 2 and n.args[1] == sp.E,
+            lambda n: sp.log(n.args[0]),
+        )
+
     if angle_mode == "deg":
         deg_factor = sp.pi / sp.Integer(180)
         trig_funcs = (sp.sin, sp.cos, sp.tan, sp.csc, sp.sec, sp.cot)
@@ -443,9 +450,17 @@ def _parse_matrix_expression(
         expr_str += s[last : bm.start()] + key
         last = bm.end()
     expr_str += s[last:]
-    expr_str = expr_str.replace("^T", ".T").replace("^{T}", ".T").replace("^{-1}", ".inv()").replace("^-1", ".inv()")
-    # Insert multiplication between adjacent matrix symbols like M0 M1
-    expr_str = re.sub(r"(M\d+)\s+(M\d+)", r"\1 * \2", expr_str)
+    expr_str = (
+        expr_str.replace("^T", ".T")
+        .replace("^{T}", ".T")
+        .replace("^{-1}", ".inv()")
+        .replace("^-1", ".inv()")
+        .replace("\\cdot", "*")
+        .replace("\\times", "*")
+    )
+    # Insert multiplication between adjacent matrix symbols like M0M1 or M0 M1, or scalar * M0
+    expr_str = re.sub(r"(M\d+)\s*(M\d+)", r"\1 * \2", expr_str)
+    expr_str = re.sub(r"(\d|\))\s*(M\d+)", r"\1 * \2", expr_str)
     result = eval(expr_str, {"__builtins__": {}}, matrices)  # noqa: S307
     return ParsedInput(kind="matrix", expr=result, matrix_op="evaluate", raw_cleaned=s)
 
